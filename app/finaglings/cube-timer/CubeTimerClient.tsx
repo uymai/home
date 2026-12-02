@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { addSolve, clearSolves, deleteSolve, exportSolvesJson, importSolvesJson, loadSolves, Solve } from './storage';
-import { averageOfLast, best, chartSeries, formatTime, mean, worst } from './stats';
+import { averageOfLast, best, chartSeries, formatTime, formatWholeSeconds, mean, worst } from './stats';
 
 type Phase = 'idle' | 'running';
 
@@ -84,8 +84,8 @@ export default function CubeTimerClient() {
     setPhase('running');
     setMessage(null);
     const loop = () => {
-      // Setting the same value is a no-op, so React only re-renders when the hundredths change.
-      setDisplayMs(Math.floor((performance.now() - startRef.current) / 10) * 10);
+      // Setting the same value is a no-op, so React only re-renders when the whole second changes.
+      setDisplayMs(Math.floor((performance.now() - startRef.current) / 1000) * 1000);
       rafRef.current = requestAnimationFrame(loop);
     };
     rafRef.current = requestAnimationFrame(loop);
@@ -169,7 +169,7 @@ export default function CubeTimerClient() {
         }`}
         aria-label={phase === 'running' ? 'Stop timer' : 'Start timer'}
       >
-        <div className="text-6xl sm:text-7xl font-mono font-bold tabular-nums">{formatTime(displayMs)}</div>
+        <div className="text-6xl sm:text-7xl font-mono font-bold tabular-nums">{phase === 'running' ? formatWholeSeconds(displayMs) : formatTime(displayMs)}</div>
         <div className="mt-3 text-sm text-gray-500">{phase === 'running' ? 'Tap or press space to stop' : 'Tap or press space to start'}</div>
       </button>
 

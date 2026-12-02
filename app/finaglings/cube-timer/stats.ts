@@ -12,6 +12,14 @@ export function formatTime(ms: number): string {
   return `${minutes}:${String(seconds).padStart(2, '0')}.${cc}`;
 }
 
+/** Whole-seconds display used while the timer runs (no fractions, so digits don't burn in). */
+export function formatWholeSeconds(ms: number): string {
+  const totalSeconds = Math.floor(ms / 1000);
+  const seconds = totalSeconds % 60;
+  const minutes = Math.floor(totalSeconds / 60);
+  return minutes === 0 ? `${seconds}` : `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
 export function mean(values: number[]): number | null {
   if (values.length === 0) return null;
   return values.reduce((a, b) => a + b, 0) / values.length;
