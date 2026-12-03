@@ -5,7 +5,7 @@ import { generateDailySeed } from './engine';
 
 export const metadata: Metadata = {
   title: "Warp Protocol",
-  description: "A self-contained protocol game experiment with its own rules, state, and play loop.",
+  description: "A push-your-luck bag-building game: draw reactor modules, dodge overheats, and charge the jump drive in 10 rounds.",
 };
 
 type PageProps = {
