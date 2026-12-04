@@ -61,6 +61,13 @@ export default function FinaglingsPage() {
       color: "bg-lime-100 dark:bg-lime-950",
     },
     {
+      title: "Cello Sneak",
+      description: "Top-down stealth: sneak a cello past a security guard and into Canadian Tire. Hide in hedges, toss loonies, don't go bonk.",
+      url: "/finaglings/cello-sneak",
+      icon: "/window.svg",
+      color: "bg-red-100 dark:bg-red-950",
+    },
+    {
       title: "Cube Timer",
       description: "Rubik's cube timer with best, average, Ao5/Ao12, a progress chart, and export/import — times shown to the hundredth, no flickering thousandths.",
       url: "/finaglings/cube-timer",
