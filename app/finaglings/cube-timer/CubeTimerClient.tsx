@@ -4,7 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { addSolve, clearSolves, deleteSolve, exportSolvesJson, importSolvesJson, loadSolves, Solve } from './storage';
 import { averageOfLast, best, chartSeries, formatTime, formatWholeSeconds, mean, worst } from './stats';
 
-type Phase = 'idle' | 'running';
+type Phase = 'idle' | 'holding' | 'ready' | 'running';
+
+/** How long space / the pad must be held before letting go starts the timer. */
+const HOLD_MS = 300;
 
 function Chart({ solves }: { solves: Solve[] }) {
   const data = useMemo(() => chartSeries(solves).slice(-50), [solves]);
@@ -101,22 +104,80 @@ export default function CubeTimerClient() {
     setSolves(addSolve(elapsed));
   }, []);
 
-  const toggle = useCallback(() => (phase === 'running' ? stop() : start()), [phase, start, stop]);
+  const holdTimerRef = useRef<number | null>(null);
+  const phaseRef = useRef<Phase>('idle');
+  const setPhaseBoth = useCallback((p: Phase) => {
+    phaseRef.current = p;
+    setPhase(p);
+  }, []);
+
+  const clearHold = () => {
+    if (holdTimerRef.current !== null) window.clearTimeout(holdTimerRef.current);
+    holdTimerRef.current = null;
+  };
+
+  // Press: stops a running timer immediately, otherwise starts the hold.
+  const press = useCallback(() => {
+    const p = phaseRef.current;
+    if (p === 'running') {
+      stop();
+      phaseRef.current = 'idle';
+      return;
+    }
+    if (p !== 'idle') return;
+    setPhaseBoth('holding');
+    holdTimerRef.current = window.setTimeout(() => {
+      holdTimerRef.current = null;
+      if (phaseRef.current === 'holding') setPhaseBoth('ready');
+    }, HOLD_MS);
+  }, [stop, setPhaseBoth]);
+
+  // Release: starts the timer if held long enough, otherwise cancels.
+  const release = useCallback(() => {
+    clearHold();
+    const p = phaseRef.current;
+    if (p === 'ready') {
+      phaseRef.current = 'running';
+      start();
+    } else if (p === 'holding') {
+      setPhaseBoth('idle');
+    }
+  }, [start, setPhaseBoth]);
+
+  const cancelHold = useCallback(() => {
+    clearHold();
+    if (phaseRef.current === 'holding' || phaseRef.current === 'ready') setPhaseBoth('idle');
+  }, [setPhaseBoth]);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || e.repeat) return;
+    const isSpace = (e: KeyboardEvent) => {
+      if (e.code !== 'Space') return false;
       const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'BUTTON' || tag === 'TEXTAREA') return;
-      e.preventDefault();
-      toggle();
+      return !(tag === 'INPUT' || tag === 'BUTTON' || tag === 'TEXTAREA');
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [toggle]);
+    const onDown = (e: KeyboardEvent) => {
+      if (!isSpace(e)) return;
+      e.preventDefault();
+      if (!e.repeat) press();
+    };
+    const onUp = (e: KeyboardEvent) => {
+      if (!isSpace(e)) return;
+      e.preventDefault();
+      release();
+    };
+    window.addEventListener('keydown', onDown);
+    window.addEventListener('keyup', onUp);
+    window.addEventListener('blur', cancelHold);
+    return () => {
+      window.removeEventListener('keydown', onDown);
+      window.removeEventListener('keyup', onUp);
+      window.removeEventListener('blur', cancelHold);
+    };
+  }, [press, release, cancelHold]);
 
   useEffect(() => () => {
     if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    if (holdTimerRef.current !== null) window.clearTimeout(holdTimerRef.current);
   }, []);
 
   const times = solves.map((s) => s.ms);
@@ -159,19 +220,45 @@ export default function CubeTimerClient() {
 
   return (
     <div className="space-y-8">
-      <button
-        type="button"
-        onClick={toggle}
-        className={`w-full rounded-2xl py-16 sm:py-20 select-none touch-manipulation transition-colors ${
+      <div
+        role="button"
+        aria-label={phase === 'running' ? 'Stop timer' : 'Hold, then release to start timer'}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          e.currentTarget.setPointerCapture(e.pointerId);
+          press();
+        }}
+        onPointerUp={release}
+        onPointerCancel={cancelHold}
+        onContextMenu={(e) => e.preventDefault()}
+        className={`w-full rounded-2xl py-16 sm:py-20 text-center cursor-pointer select-none touch-none transition-colors [-webkit-touch-callout:none] ${
           phase === 'running'
-            ? 'bg-green-100 dark:bg-green-950'
-            : 'bg-gray-100 dark:bg-gray-900 hover:bg-gray-200 dark:hover:bg-gray-800'
+            ? 'bg-blue-100 dark:bg-blue-950'
+            : phase === 'ready'
+              ? 'bg-green-200 dark:bg-green-900'
+              : phase === 'holding'
+                ? 'bg-red-200 dark:bg-red-950'
+                : 'bg-gray-100 dark:bg-gray-900 hover:bg-gray-200 dark:hover:bg-gray-800'
         }`}
-        aria-label={phase === 'running' ? 'Stop timer' : 'Start timer'}
       >
-        <div className="text-6xl sm:text-7xl font-mono font-bold tabular-nums">{phase === 'running' ? formatWholeSeconds(displayMs) : formatTime(displayMs)}</div>
-        <div className="mt-3 text-sm text-gray-500">{phase === 'running' ? 'Tap or press space to stop' : 'Tap or press space to start'}</div>
-      </button>
+        <div
+          className={`text-6xl sm:text-7xl font-mono font-bold tabular-nums ${
+            phase === 'ready' ? 'text-green-700 dark:text-green-300' : phase === 'holding' ? 'text-red-700 dark:text-red-300' : ''
+          }`}
+        >
+          {phase === 'running' ? formatWholeSeconds(displayMs) : phase === 'idle' ? formatTime(displayMs) : formatTime(0)}
+        </div>
+        <div className="mt-3 text-sm text-gray-500">
+          {phase === 'running'
+            ? 'Tap or press space to stop'
+            : phase === 'ready'
+              ? 'Release to start'
+              : phase === 'holding'
+                ? 'Keep holding…'
+                : 'Hold the pad or space, then release to start'}
+        </div>
+      </div>
 
       <section>
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">

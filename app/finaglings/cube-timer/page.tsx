@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 export default function CubeTimerPage() {
   return (
     <div className="min-h-screen p-4 sm:p-8 max-w-2xl mx-auto">
-      <Header title="Cube Timer" subtitle="Tap or press space to start and stop. Time shown to the hundredth, no flickering thousandths." />
+      <Header title="Cube Timer" subtitle="Hold space or the pad until it turns green, release to start, tap to stop." />
       <CubeTimerClient />
       <Footer />
     </div>
