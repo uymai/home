@@ -61,13 +61,6 @@ export default function FinaglingsPage() {
       color: "bg-lime-100 dark:bg-lime-950",
     },
     {
-      title: "Cello Sneak",
-      description: "Top-down stealth: sneak a cello past a security guard and into Canadian Tire. Hide in hedges, toss loonies, don't go bonk.",
-      url: "/finaglings/cello-sneak",
-      icon: "/window.svg",
-      color: "bg-red-100 dark:bg-red-950",
-    },
-    {
       title: "Cube Timer",
       description: "Rubik's cube timer with best, average, Ao5/Ao12, a progress chart, and export/import — times shown to the hundredth, no flickering thousandths.",
       url: "/finaglings/cube-timer",
@@ -146,6 +139,20 @@ export default function FinaglingsPage() {
   ];
 
   const notGames: Project[] = [
+    {
+      title: "Cello Sneak",
+      description: "Top-down stealth: sneak a cello past a security guard and into Canadian Tire. Hide in hedges, toss loonies, don't go bonk.",
+      url: "/finaglings/cello-sneak",
+      icon: "/window.svg",
+      color: "bg-red-100 dark:bg-red-950",
+    },
+    {
+      title: "No Bags, Please",
+      description: "You're the guard now. Is a harp a bag? Head Office says it depends. Stamp bags, cellos, and one grand piano at the Canadian Tire door.",
+      url: "/finaglings/no-bags-please",
+      icon: "/window.svg",
+      color: "bg-amber-100 dark:bg-amber-950",
+    },
     {
       title: "Warp Protocol",
       description: "A self-contained protocol game experiment with its own rules, state, and play loop.",
