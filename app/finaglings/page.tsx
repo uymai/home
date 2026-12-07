@@ -220,7 +220,7 @@ export default function FinaglingsPage() {
   const claudeSkills = [
     {
       title: "Setlist to Apple Music",
-      description: "Paste in a setlist and it adds the songs to a playlist in Apple Music using AppleScript.",
+      description: "Paste in a setlist and it builds an Apple Music playlist with AppleScript. Songs in your library are added automatically, and the rest open in Apple Music one by one for a quick add.",
       filename: "setlist-to-apple-music.md",
       note: "I'm sure there's an easier way, but here's how I roll.",
     },
