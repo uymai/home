@@ -140,6 +140,13 @@ export default function FinaglingsPage() {
 
   const notGames: Project[] = [
     {
+      title: "Solitaire",
+      description: "Klondike solitaire, Draw 1 or Draw 3, with undo and auto-finish. Same game as on Windows, minus the ad banner.",
+      url: "/finaglings/solitaire",
+      icon: "/window.svg",
+      color: "bg-emerald-100 dark:bg-emerald-950",
+    },
+    {
       title: "Cello Sneak",
       description: "Top-down stealth: sneak a cello past a security guard and into Canadian Tire. Hide in hedges, toss loonies, don't go bonk.",
       url: "/finaglings/cello-sneak",
