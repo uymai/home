@@ -11,6 +11,8 @@ import {
   isRed,
   isWon,
   moveCards,
+  mulberry32,
+  nearlyWonGame,
   newGame,
   smartMove,
   type Card,
@@ -19,6 +21,7 @@ import {
   type Source,
   type Target,
 } from './engine';
+import { dailySeed, dateKey, dealQuery, formatDuration, parseParams, randomSeed, shareText } from './daily';
 
 const MODE_KEY = 'solitaire-draw-count';
 const CARD_BACK = '/finaglings/solitaire/card-back.jpg';
@@ -80,10 +83,7 @@ function computeLayout(game: GameState, width: number): Layout {
   return { cardW, cardH, gap, colX, tableauTop, height: tableauTop + tallest + gap, placed };
 }
 
-function formatTime(ms: number): string {
-  const s = Math.floor(ms / 1000);
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-}
+const formatTime = formatDuration;
 
 // ---- Card visuals ----------------------------------------------------------
 
@@ -135,6 +135,18 @@ interface DragState {
   dy: number;
 }
 
+interface Deal {
+  seed: number;
+  daily: string | null; // YYYY-MM-DD when this is a daily deal
+  test: boolean; // ?test=finish board, never saved as a daily result
+}
+
+interface DailyRecord {
+  moves: number;
+  ms: number;
+  undos: number;
+}
+
 function readMode(): DrawCount {
   try {
     return window.localStorage.getItem(MODE_KEY) === '3' ? 3 : 1;
@@ -143,8 +155,45 @@ function readMode(): DrawCount {
   }
 }
 
+const dailyKey = (date: string, draw: DrawCount) => `solitaire-daily:${date}:${draw}`;
+
+function readDaily(date: string, draw: DrawCount): DailyRecord | null {
+  try {
+    const raw = window.localStorage.getItem(dailyKey(date, draw));
+    return raw ? (JSON.parse(raw) as DailyRecord) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveDaily(date: string, draw: DrawCount, rec: DailyRecord) {
+  try {
+    const prev = readDaily(date, draw);
+    // Keep the first solve: that's the one that counts for sharing.
+    if (!prev) window.localStorage.setItem(dailyKey(date, draw), JSON.stringify(rec));
+  } catch {
+    /* storage unavailable — fine */
+  }
+}
+
+function dealGame(deal: Deal, mode: DrawCount): GameState {
+  return deal.test ? nearlyWonGame(mode) : newGame(mode, mulberry32(deal.seed));
+}
+
+function initialDeal(): { deal: Deal; mode: DrawCount } {
+  const params = parseParams(window.location.search, dateKey(new Date()));
+  const mode = params.draw ?? readMode();
+  if (params.test === 'finish') return { deal: { seed: 0, daily: null, test: true }, mode };
+  if (params.daily) return { deal: { seed: dailySeed(params.daily), daily: params.daily, test: false }, mode };
+  return { deal: { seed: params.seed ?? randomSeed(), daily: null, test: false }, mode };
+}
+
 function Game() {
-  const [game, setGame] = useState<GameState>(() => newGame(readMode()));
+  const [initial] = useState(initialDeal);
+  const [deal, setDeal] = useState<Deal>(initial.deal);
+  const [game, setGame] = useState<GameState>(() => dealGame(initial.deal, initial.mode));
+  const [undos, setUndos] = useState(0);
+  const [shareNote, setShareNote] = useState('');
   const [history, setHistory] = useState<GameState[]>([]);
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [finishedAt, setFinishedAt] = useState<number | null>(null);
@@ -186,13 +235,16 @@ function Game() {
     [],
   );
 
-  const deal = useCallback((mode: DrawCount) => {
+  const startDeal = useCallback((next: Deal, mode: DrawCount) => {
     try {
       window.localStorage.setItem(MODE_KEY, String(mode));
     } catch {
       /* fine */
     }
-    setGame(newGame(mode));
+    setDeal(next);
+    setGame(dealGame(next, mode));
+    setUndos(0);
+    setShareNote('');
     setHistory([]);
     setStartedAt(null);
     setFinishedAt(null);
@@ -204,8 +256,22 @@ function Game() {
     if (autoRunning || history.length === 0) return;
     setGame(history[history.length - 1]);
     setHistory((h) => h.slice(0, -1));
+    setUndos((n) => n + 1);
     setFinishedAt(null);
   }, [autoRunning, history]);
+
+  // Keep the address bar pointing at this exact deal, so reloading or copying the URL replays it.
+  useEffect(() => {
+    if (deal.test) return;
+    window.history.replaceState(null, '', window.location.pathname + dealQuery(deal, game.drawCount));
+  }, [deal, game.drawCount]);
+
+  // Record the first solve of each day's deal.
+  useEffect(() => {
+    if (won && deal.daily && startedAt !== null && finishedAt !== null) {
+      saveDaily(deal.daily, game.drawCount, { moves: game.moves, ms: finishedAt - startedAt, undos });
+    }
+  }, [won, deal.daily, game.drawCount, game.moves, startedAt, finishedAt, undos]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -298,6 +364,32 @@ function Game() {
   };
 
   const elapsed = startedAt === null ? 0 : (finishedAt ?? now) - startedAt;
+  const dailyRecord = deal.daily ? readDaily(deal.daily, game.drawCount) : null;
+  const today = dateKey(new Date());
+
+  const newRandom = () => startDeal({ seed: randomSeed(), daily: null, test: false }, game.drawCount);
+  const playDaily = () => startDeal({ seed: dailySeed(today), daily: today, test: false }, game.drawCount);
+  const restart = () => startDeal(deal, game.drawCount);
+
+  const share = async () => {
+    const url = window.location.origin + window.location.pathname + dealQuery(deal, game.drawCount);
+    // Replaying a daily you already solved still shares the solve, not the replay.
+    const rec = !won && dailyRecord;
+    const text = rec
+      ? shareText({ game: { ...game, moves: rec.moves }, seed: deal.seed, daily: deal.daily, won: true, ms: rec.ms, undos: rec.undos, url })
+      : shareText({ game, seed: deal.seed, daily: deal.daily, won, ms: elapsed, undos, url });
+    try {
+      if (navigator.share && window.matchMedia('(pointer: coarse)').matches) {
+        await navigator.share({ text });
+        return;
+      }
+      await navigator.clipboard.writeText(text);
+      setShareNote('Copied to clipboard');
+    } catch {
+      setShareNote('Could not share — copy the address bar instead');
+    }
+    window.setTimeout(() => setShareNote(''), 2500);
+  };
   const { cardW, cardH, colX, tableauTop } = layout;
   const slot = 'absolute rounded-[8%/6%] border-2 border-white/25';
 
@@ -311,8 +403,8 @@ function Game() {
               type="button"
               onClick={() => {
                 if (mode === game.drawCount) return;
-                if (game.moves > 0 && !won && !window.confirm(`Start a new Draw ${mode} game?`)) return;
-                deal(mode);
+                if (game.moves > 0 && !won && !window.confirm(`Restart this deal as Draw ${mode}?`)) return;
+                startDeal(deal, mode);
               }}
               className={`px-3 py-1.5 ${
                 game.drawCount === mode
@@ -327,10 +419,18 @@ function Game() {
         </div>
         <button
           type="button"
-          onClick={() => deal(game.drawCount)}
+          onClick={newRandom}
           className="px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800"
         >
           New game
+        </button>
+        <button
+          type="button"
+          onClick={playDaily}
+          disabled={deal.daily === today}
+          className="px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-40"
+        >
+          Daily
         </button>
         <button
           type="button"
@@ -353,6 +453,28 @@ function Game() {
           <span>Moves {game.moves}</span>
           <span>{formatTime(elapsed)}</span>
         </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-2 text-sm text-gray-600 dark:text-gray-400">
+        <span className="font-medium text-gray-800 dark:text-gray-200">
+          {deal.test ? 'Test board' : deal.daily ? `Daily deal · ${deal.daily}` : `Game #${deal.seed}`}
+        </span>
+        {dailyRecord && (
+          <span>
+            ✅ Solved in {dailyRecord.moves} moves, {formatTime(dailyRecord.ms)}
+          </span>
+        )}
+        <span className="ml-auto flex items-center gap-2">
+          {shareNote && <span aria-live="polite">{shareNote}</span>}
+          <button type="button" onClick={restart} className="underline hover:no-underline">
+            Restart
+          </button>
+          {!deal.test && (
+            <button type="button" onClick={share} className="underline hover:no-underline">
+              Share
+            </button>
+          )}
+        </span>
       </div>
 
       <div className="rounded-xl bg-emerald-800 p-2 sm:p-3 shadow-inner">
@@ -417,14 +539,27 @@ function Game() {
                 <div className="text-2xl font-bold mb-1">You won! 👍</div>
                 <div className="text-sm text-gray-600 dark:text-gray-400 mb-4">
                   {game.moves} moves · {formatTime(elapsed)} · Draw {game.drawCount}
+                  {undos > 0 && ` · ${undos} undo${undos === 1 ? '' : 's'}`}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => deal(game.drawCount)}
-                  className="px-4 py-2 rounded-lg bg-emerald-700 text-white font-semibold hover:bg-emerald-800"
-                >
-                  Deal again
-                </button>
+                <div className="flex gap-2 justify-center">
+                  {!deal.test && (
+                    <button
+                      type="button"
+                      onClick={share}
+                      className="px-4 py-2 rounded-lg bg-amber-500 text-white font-semibold hover:bg-amber-600"
+                    >
+                      Share
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={newRandom}
+                    className="px-4 py-2 rounded-lg bg-emerald-700 text-white font-semibold hover:bg-emerald-800"
+                  >
+                    New game
+                  </button>
+                </div>
+                {shareNote && <div className="mt-2 text-xs text-gray-500">{shareNote}</div>}
               </div>
             </div>
           )}
@@ -433,7 +568,8 @@ function Game() {
 
       <p className="mt-4 text-sm text-gray-600 dark:text-gray-400">
         Tap a card to send it somewhere useful, or drag it where you want it. Tap the deck to draw. Build the
-        foundations up from Ace to King by suit. No ads, no banner, no &quot;watch a video to undo&quot;.
+        foundations up from Ace to King by suit. Everyone gets the same Daily deal, so share
+        your result and compare. The game number is in the address bar too. No ads, no banner, no &quot;watch a video to undo&quot;.
       </p>
     </div>
   );

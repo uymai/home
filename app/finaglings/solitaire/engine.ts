@@ -253,3 +253,26 @@ export function autoStep(state: GameState): GameState | null {
   if (!best) return null;
   return smartMove(state, (best as { src: Source }).src);
 }
+
+/**
+ * A board with every card face up in four tidy columns, one move from
+ * auto-finish. Used by ?test=finish to check the win screen without
+ * having to actually win a game.
+ */
+export function nearlyWonGame(drawCount: DrawCount): GameState {
+  const pairs: [Suit, Suit][] = [
+    ['S', 'H'],
+    ['H', 'S'],
+    ['C', 'D'],
+    ['D', 'C'],
+  ];
+  const tableau: Card[][] = pairs.map(([even, odd]) => {
+    const pile: Card[] = [];
+    for (let rank = 13; rank >= 1; rank--) {
+      const suit = (13 - rank) % 2 === 0 ? even : odd;
+      pile.push({ id: `${RANK_LABEL[rank]}${suit}`, suit, rank, faceUp: true });
+    }
+    return pile;
+  });
+  return { stock: [], waste: [], foundations: [[], [], [], []], tableau: [...tableau, [], [], []], drawCount, moves: 0, passes: 0 };
+}

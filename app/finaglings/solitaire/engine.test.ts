@@ -9,6 +9,7 @@ import {
   isWon,
   moveCards,
   mulberry32,
+  nearlyWonGame,
   newGame,
   smartMove,
   type Card,
@@ -186,5 +187,17 @@ describe('auto-complete', () => {
 
   it('is not offered while cards are hidden', () => {
     expect(canAutoComplete(newGame(1, mulberry32(3)))).toBe(false);
+  });
+});
+
+describe('nearlyWonGame', () => {
+  it('holds all 52 cards face up and auto-finishes to a win', () => {
+    let g: GameState | null = nearlyWonGame(3);
+    expect(new Set(g.tableau.flat().map((x) => x.id)).size).toBe(52);
+    expect(canAutoComplete(g)).toBe(true);
+    // every column is a legal run, so it can be picked up whole
+    for (let i = 0; i < 4; i++) expect(cardsAt(g, { kind: 'tableau', index: i, cardIndex: 0 })).toHaveLength(13);
+    while (g && !isWon(g)) g = autoStep(g);
+    expect(g && isWon(g)).toBe(true);
   });
 });
