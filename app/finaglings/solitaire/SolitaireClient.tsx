@@ -358,7 +358,7 @@ function Game() {
     window.addEventListener('pointercancel', onCancel);
   };
 
-  const onStockSlotClick = () => {
+  const onStockSlot = () => {
     if (autoRunning || won) return;
     commit(drawFromStock(game), game);
   };
@@ -483,7 +483,16 @@ function Game() {
           <button
             type="button"
             aria-label={game.stock.length ? 'Draw' : 'Recycle waste'}
-            onClick={onStockSlotClick}
+            // Deck cards draw on pointer-down, so the empty slot must too. If it
+            // waited for the click, drawing the last card would expose this slot
+            // and the same tap's click would recycle the waste straight away.
+            onPointerDown={(e) => {
+              if (e.button === 0) onStockSlot();
+            }}
+            // detail === 0 means keyboard (Enter/Space); pointer clicks were handled above.
+            onClick={(e) => {
+              if (e.detail === 0) onStockSlot();
+            }}
             className={`${slot} flex items-center justify-center text-white/40`}
             style={{ left: colX(0), top: 0, width: cardW, height: cardH, fontSize: cardW * 0.4 }}
           >
