@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -335,6 +335,8 @@ function highlight(code: string): React.ReactNode[] {
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
+const EXPLOSIVE: ComplexityKey[] = ["O2N", "ONfact"];
+
 export default function BigOVisualizer() {
   const [selected, setSelected] = useState<Set<ComplexityKey>>(
     new Set(["ON", "ON2"])
@@ -348,15 +350,13 @@ export default function BigOVisualizer() {
 
   const activeDef = COMPLEXITIES.find((d) => d.key === active)!;
   const selectedDefs = COMPLEXITIES.filter((d) => selected.has(d.key));
-  const hasExplosive = selectedDefs.some((d) =>
-    ["O2N", "ONfact"].includes(d.key)
-  );
+  const hasExplosive = selectedDefs.some((d) => EXPLOSIVE.includes(d.key));
   const domainMax = Math.max(...selectedDefs.map((d) => d.maxN));
 
-  // Auto-enable log scale when explosive complexities are added
-  useEffect(() => {
-    if (hasExplosive) setLogScale(true);
-  }, [hasExplosive]);
+  // Turn on log scale when the first explosive complexity is added
+  function enableLogScaleFor(key: ComplexityKey) {
+    if (!hasExplosive && EXPLOSIVE.includes(key)) setLogScale(true);
+  }
 
   function handleToggle(key: ComplexityKey) {
     setSelected((prev) => {
@@ -371,7 +371,10 @@ export default function BigOVisualizer() {
       }
       return next;
     });
-    if (!selected.has(key)) setActive(key);
+    if (!selected.has(key)) {
+      setActive(key);
+      enableLogScaleFor(key);
+    }
   }
 
   // Compute data points for each selected complexity
@@ -781,6 +784,7 @@ export default function BigOVisualizer() {
                     onClick={() => {
                       if (!selected.has(def.key)) {
                         setSelected((prev) => new Set([...prev, def.key]));
+                        enableLogScaleFor(def.key);
                       }
                       setActive(def.key);
                     }}

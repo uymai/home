@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useHydrated } from "../../hooks/useHydrated";
 import { ALGORITHMS, AlgorithmId, AlgorithmMeta, generateSteps, SortStep } from "./algorithms";
 
 // ─── Syntax highlighter (Python) ──────────────────────────────────────────────
@@ -159,21 +160,18 @@ function makeArray() {
 export default function SortingAlgorithmsClient() {
   const [activeTab, setActiveTab] = useState<AlgorithmId | "compare">("bubble");
   const [array, setArray] = useState<number[]>(makeArray);
-  const [steps, setSteps] = useState<SortStep[]>([]);
   const [currentStep, setCurrentStep] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState(300);
   const [copied, setCopied] = useState(false);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // Regenerate steps when algorithm or array changes
-  useEffect(() => {
-    if (activeTab === "compare") return;
-    const newSteps = generateSteps(activeTab, array);
-    setSteps(newSteps);
-    setCurrentStep(0);
-    setIsPlaying(false);
-  }, [activeTab, array]);
+  // The array is random, so the server's differs from ours: draw nothing until hydration is done.
+  const hydrated = useHydrated();
+  const steps = useMemo<SortStep[]>(
+    () => (hydrated && activeTab !== "compare" ? generateSteps(activeTab, array) : []),
+    [hydrated, activeTab, array],
+  );
 
   // Manage play/pause interval
   useEffect(() => {
@@ -199,6 +197,7 @@ export default function SortingAlgorithmsClient() {
 
   const handleShuffle = useCallback(() => {
     setIsPlaying(false);
+    setCurrentStep(0);
     setArray(makeArray());
   }, []);
 
@@ -226,6 +225,7 @@ export default function SortingAlgorithmsClient() {
 
   const handleTabChange = useCallback((tab: AlgorithmId | "compare") => {
     setActiveTab(tab);
+    setCurrentStep(0);
     setIsPlaying(false);
   }, []);
 

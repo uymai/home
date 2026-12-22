@@ -24,7 +24,7 @@ npm run build      # Run tests then build
 npm run test       # Run Vitest tests (also runs before build)
 npm run test:watch # Watch mode tests
 npm run lint       # ESLint (flat config in eslint.config.mjs)
-npm run lint:ci    # ESLint, failing above the current number of warnings
+npm run lint:ci    # ESLint, failing on any warning (what CI runs)
 npm run typecheck  # Generate Next.js route types, then run tsc
 ```
 
@@ -53,7 +53,7 @@ Test files are colocated with source as `*.test.ts` (e.g., `app/warp-protocol/en
 
 ## CI
 
-`.github/workflows/ci.yml` runs `lint:ci`, `typecheck` and the tests on every pull request and on `main`. Vercel does the production build. `lint:ci` caps warnings at the current count: when you fix some, lower `--max-warnings` in `package.json`; don't raise it. Dependabot opens grouped dependency updates monthly.
+`.github/workflows/ci.yml` runs `lint:ci`, `typecheck` and the tests on every pull request and on `main`. Vercel does the production build. `lint:ci` fails on any warning. For values the server can't know (localStorage, browser features, random numbers), use `app/hooks/useHydrated.ts` instead of setting state in an effect. Dependabot opens grouped dependency updates monthly.
 
 ## Guitar Lizard (`/finaglings/guitar-lizard`)
 
