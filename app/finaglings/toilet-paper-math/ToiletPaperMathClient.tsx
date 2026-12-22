@@ -69,8 +69,8 @@ export default function ToiletPaperMathClient() {
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
         {(
           [
-            { key: 'a', opt: a, set: setA, label: 'Option A', color: 'indigo' },
-            { key: 'b', opt: b, set: setB, label: 'Option B', color: 'rose' },
+            { key: 'a', opt: a, set: setA, label: 'Option A', color: 'text-indigo-600 dark:text-indigo-400' },
+            { key: 'b', opt: b, set: setB, label: 'Option B', color: 'text-rose-600 dark:text-rose-400' },
           ] as const
         ).map(({ key, opt, set, label: optLabel, color }) => {
           const isWinner = winner === key;
@@ -84,7 +84,7 @@ export default function ToiletPaperMathClient() {
               }`}
             >
               <div className="flex items-center justify-between mb-4">
-                <h2 className={`text-lg font-bold text-${color}-600 dark:text-${color}-400`}>
+                <h2 className={`text-lg font-bold ${color}`}>
                   {optLabel}
                 </h2>
                 {isWinner && (

@@ -62,11 +62,6 @@ function complexityColor(s: string): string {
   return "text-slate-300";
 }
 
-function complexityDisplay(s: string): React.ReactNode {
-  if (!s.endsWith("*")) return s;
-  return <>{s.slice(0, -1)}<sup>*</sup></>;
-}
-
 // ─── Code panel ───────────────────────────────────────────────────────────────
 
 function CodePanel({ label, code, onCopy, copied }: {
@@ -131,13 +126,20 @@ function BarChart({ step, showPivot }: { step: SortStep; showPivot: boolean }) {
 
 // ─── Legend ───────────────────────────────────────────────────────────────────
 
-function Legend({ showPivot }: { showPivot: boolean }) {
+// In these sorts a green bar can still move later, so "Sorted" alone would be misleading.
+const SORTED_LABEL: Partial<Record<AlgorithmId, string>> = {
+  insertion: "Sorted so far",
+  tim: "In a sorted chunk",
+};
+
+function Legend({ algorithm }: { algorithm: AlgorithmId }) {
+  const showPivot = algorithm === "quick";
   const items = [
     { color: "bg-slate-600", label: "Unsorted" },
     { color: "bg-yellow-400", label: "Comparing" },
     ...(showPivot ? [{ color: "bg-orange-500", label: "Pivot" }] : []),
-    { color: "bg-red-500", label: "Swapping" },
-    { color: "bg-emerald-500", label: "Sorted" },
+    { color: "bg-red-500", label: algorithm === "merge" || algorithm === "tim" ? "Moving" : "Swapping" },
+    { color: "bg-emerald-500", label: SORTED_LABEL[algorithm] ?? "Sorted" },
   ];
   return (
     <div className="flex flex-wrap gap-x-4 gap-y-1 mt-3">
@@ -282,7 +284,7 @@ export default function SortingAlgorithmsClient() {
               {currentStepData && (
                 <BarChart step={currentStepData} showPivot={activeTab === "quick"} />
               )}
-              <Legend showPivot={activeTab === "quick"} />
+              <Legend algorithm={currentAlgo.id} />
 
               {/* Controls */}
               <div className="flex flex-wrap items-center gap-2 mt-4">
@@ -355,7 +357,7 @@ export default function SortingAlgorithmsClient() {
               ].map(({ label, value }) => (
                 <div key={label} className="bg-slate-800 rounded-lg p-3 text-center">
                   <div className={`font-mono font-bold text-sm ${complexityColor(value)}`}>
-                    {complexityDisplay(value)}
+                    {value}
                   </div>
                   <div className="text-xs text-slate-500 mt-1">{label}</div>
                 </div>
@@ -428,16 +430,16 @@ export default function SortingAlgorithmsClient() {
                       </span>
                     </td>
                     <td className={`text-center px-3 py-3 font-mono text-xs font-semibold ${complexityColor(algo.timeComplexity.best)}`}>
-                      {complexityDisplay(algo.timeComplexity.best)}
+                      {algo.timeComplexity.best}
                     </td>
                     <td className={`text-center px-3 py-3 font-mono text-xs font-semibold ${complexityColor(algo.timeComplexity.avg)}`}>
-                      {complexityDisplay(algo.timeComplexity.avg)}
+                      {algo.timeComplexity.avg}
                     </td>
                     <td className={`text-center px-3 py-3 font-mono text-xs font-semibold ${complexityColor(algo.timeComplexity.worst)}`}>
-                      {complexityDisplay(algo.timeComplexity.worst)}
+                      {algo.timeComplexity.worst}
                     </td>
                     <td className={`text-center px-3 py-3 font-mono text-xs font-semibold ${complexityColor(algo.spaceComplexity)}`}>
-                      {complexityDisplay(algo.spaceComplexity)}
+                      {algo.spaceComplexity}
                     </td>
                     <td className="text-center px-3 py-3">
                       <span className={algo.stable ? "text-emerald-400 font-bold" : "text-red-400 font-bold"}>
@@ -473,7 +475,7 @@ export default function SortingAlgorithmsClient() {
           </div>
 
           <p className="text-xs text-slate-600">
-            * Plain Bubble Sort is O(n²) even on its luckiest list. Bubble Sort+ stops early when a trip
+            Plain Bubble Sort is O(n²) even on its luckiest list. Bubble Sort+ stops early when a trip
             through the list makes no swaps, so its best case is O(n).
           </p>
         </div>

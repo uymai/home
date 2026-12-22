@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type KeyboardEvent } from 'react';
 import { useHydrated } from '../../hooks/useHydrated';
 
 // Fingers from left to right when you hold up your RIGHT hand with your palm facing you.
@@ -31,6 +31,21 @@ const FINGER_SHAPES: Record<number, { x: number; up: number; down: number; base:
   2: { x: 158, up: 100, down: 26, base: 158 },
 };
 
+/** Makes an SVG group work like a button for the mouse and the keyboard. */
+function fingerButton(press: () => void) {
+  return {
+    role: 'button',
+    tabIndex: 0,
+    onClick: press,
+    onKeyDown: (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      press();
+    },
+    className: 'cursor-pointer outline-none focus-visible:[&>rect]:stroke-[5px]',
+  };
+}
+
 function Hand({ n, onToggle }: { n: number; onToggle: (value: number) => void }) {
   const thumbUp = isUp(n, 1);
   const upClass = 'fill-sky-400 dark:fill-sky-500 stroke-sky-700 dark:stroke-sky-300';
@@ -45,9 +60,7 @@ function Hand({ n, onToggle }: { n: number; onToggle: (value: number) => void })
         return (
           <g
             key={value}
-            onClick={() => onToggle(value)}
-            className="cursor-pointer"
-            role="button"
+            {...fingerButton(() => onToggle(value))}
             aria-pressed={up}
             aria-label={`${FINGERS.find((f) => f.value === value)?.name} finger, worth ${value}`}
           >
@@ -87,9 +100,7 @@ function Hand({ n, onToggle }: { n: number; onToggle: (value: number) => void })
 
       {/* Thumb: sticks out to the right when up, tucks across the palm when down */}
       <g
-        onClick={() => onToggle(1)}
-        className="cursor-pointer"
-        role="button"
+        {...fingerButton(() => onToggle(1))}
         aria-pressed={thumbUp}
         aria-label="Thumb, worth 1"
       >
@@ -117,14 +128,14 @@ function Hand({ n, onToggle }: { n: number; onToggle: (value: number) => void })
   );
 }
 
-function PlaceValueRow({ n }: { n: number }) {
+function PlaceValueRow({ n, showFingers = true }: { n: number; showFingers?: boolean }) {
   return (
     <div className="grid grid-cols-5 gap-2 text-center">
       {FINGERS.map((f) => {
         const up = isUp(n, f.value);
         return (
           <div key={f.value} className="flex flex-col gap-1">
-            <div className="text-xs text-gray-500 dark:text-gray-400">{f.name}</div>
+            {showFingers && <div className="text-xs text-gray-500 dark:text-gray-400">{f.name}</div>}
             <div
               className={`rounded-lg py-2 text-2xl font-mono font-bold border-2 ${
                 up
@@ -179,7 +190,7 @@ export default function BinaryExplainer() {
   const solved = target !== 0 && challengeHand === target;
 
   function nextChallenge() {
-    if (solved) setStreak((s) => s + 1);
+    setStreak((s) => (solved ? s + 1 : 0));
     setRandomPick(randomTarget(target));
     setChallengeHand(0);
   }
@@ -253,7 +264,7 @@ export default function BinaryExplainer() {
           Start at 1 and keep doubling as you go left: 1, 2, 4, 8, 16. To read a binary number, add up the spots that
           have a <strong>1</strong> in them. Here&apos;s <strong className="font-mono">10110</strong>:
         </p>
-        <PlaceValueRow n={0b10110} />
+        <PlaceValueRow n={0b10110} showFingers={false} />
         <p className="text-gray-700 dark:text-gray-300">
           16 + 4 + 2 = <strong>22</strong>. So <span className="font-mono">10110</span> in binary is 22 in regular
           numbers.

@@ -7,7 +7,7 @@ type Mode = 'quick' | 'chart';
 
 function dartColor(dart: string): string {
   if (dart.startsWith('T')) return 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200';
-  if (dart.startsWith('D')) return 'bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200';
+  if (dart.startsWith('D') || dart === 'Bull') return 'bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200';
   return 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200';
 }
 
@@ -142,10 +142,10 @@ export default function DartCheckoutClient() {
               <span className="inline-block w-3 h-3 rounded-full bg-green-200 dark:bg-green-800" /> Triple
             </span>
             <span className="flex items-center gap-1">
-              <span className="inline-block w-3 h-3 rounded-full bg-orange-200 dark:bg-orange-800" /> Double
+              <span className="inline-block w-3 h-3 rounded-full bg-orange-200 dark:bg-orange-800" /> Double / Bull (50)
             </span>
             <span className="flex items-center gap-1">
-              <span className="inline-block w-3 h-3 rounded-full bg-gray-200 dark:bg-gray-700" /> Single / Bull
+              <span className="inline-block w-3 h-3 rounded-full bg-gray-200 dark:bg-gray-700" /> Single / outer bull (25)
             </span>
           </div>
         </>
