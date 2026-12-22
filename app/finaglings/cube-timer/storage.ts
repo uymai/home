@@ -198,6 +198,12 @@ export function assignUnsorted(puzzleId: string, solveId?: string): Solve[] {
   );
 }
 
+/** Items whose id is not in `seen`, counting an id repeated within `items` once. */
+function unseen<T extends { id: string }>(items: T[], seen: Iterable<string>): T[] {
+  const ids = new Set(seen);
+  return items.filter((item) => !ids.has(item.id) && ids.add(item.id));
+}
+
 /** Exports everything, or just one target along with the cubes it needs. */
 export function exportJson(library: Library, solves: Solve[], target?: Target): string {
   let { puzzles, groups } = library;
@@ -236,34 +242,32 @@ export function importJson(json: string): ImportResult {
 
   const library = loadLibrary();
   const puzzleIds = new Set(library.puzzles.map((p) => p.id));
-  const newPuzzles = incoming.puzzles.filter((p) => !puzzleIds.has(p.id));
+  const newPuzzles = unseen(incoming.puzzles, puzzleIds);
   newPuzzles.forEach((p) => puzzleIds.add(p.id));
 
   // A group with the same id but different cubes is a different challenge, so its times stay
   // separate. The new id is derived from the cubes so importing the file twice changes nothing.
   const groupIds = new Map<string, string>(library.groups.map((g) => [g.id, g.id]));
-  const newGroups: Group[] = [];
+  const candidates: Group[] = [];
   for (const g of incoming.groups) {
     const mine = library.groups.find((x) => x.id === g.id);
     const same = !mine || mine.puzzleIds.join() === g.puzzleIds.join();
     const id = same ? g.id : `${g.id}~${g.puzzleIds.join('+')}`;
     groupIds.set(g.id, id);
-    if (!library.groups.some((x) => x.id === id)) newGroups.push({ ...g, id });
+    candidates.push({ ...g, id });
   }
+  const newGroups = unseen(candidates, library.groups.map((g) => g.id));
 
   const existing = loadSolves();
-  const ids = new Set(existing.map((s) => s.id));
-  const fresh = list
-    .filter((s) => !ids.has(s.id))
-    .map((s): Solve => {
-      const base = { id: s.id, ms: s.ms, at: s.at };
-      if (s.groupId !== undefined) {
-        const groupId = groupIds.get(s.groupId);
-        if (!groupId) throw notAnExport;
-        return { ...base, groupId, splits: s.splits };
-      }
-      return s.puzzleId !== undefined && puzzleIds.has(s.puzzleId) ? { ...base, puzzleId: s.puzzleId } : base;
-    });
+  const fresh = unseen(list, existing.map((s) => s.id)).map((s): Solve => {
+    const base = { id: s.id, ms: s.ms, at: s.at };
+    if (s.groupId !== undefined) {
+      const groupId = groupIds.get(s.groupId);
+      if (!groupId) throw notAnExport;
+      return { ...base, groupId, splits: s.splits };
+    }
+    return s.puzzleId !== undefined && puzzleIds.has(s.puzzleId) ? { ...base, puzzleId: s.puzzleId } : base;
+  });
 
   return {
     library: saveLibrary({ puzzles: [...library.puzzles, ...newPuzzles], groups: [...library.groups, ...newGroups] }),
