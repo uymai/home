@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useHydrated } from '../../hooks/useHydrated';
 
 // Fingers from left to right when you hold up your RIGHT hand with your palm facing you.
 // That order matches how binary numbers are written: biggest place on the left.
@@ -156,13 +157,11 @@ function randomTarget(not: number): number {
 export default function BinaryExplainer() {
   const [n, setN] = useState(0);
   const [autoCount, setAutoCount] = useState(false);
-  const [target, setTarget] = useState(0);
+  const [randomPick, setRandomPick] = useState(() => randomTarget(0));
+  // The server picks a different number, so show none until hydration is done.
+  const target = useHydrated() ? randomPick : 0;
   const [challengeHand, setChallengeHand] = useState(0);
   const [streak, setStreak] = useState(0);
-
-  useEffect(() => {
-    setTarget(randomTarget(0));
-  }, []);
 
   const counting = autoCount && n < MAX;
 
@@ -181,7 +180,7 @@ export default function BinaryExplainer() {
 
   function nextChallenge() {
     if (solved) setStreak((s) => s + 1);
-    setTarget(randomTarget(target));
+    setRandomPick(randomTarget(target));
     setChallengeHand(0);
   }
 

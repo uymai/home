@@ -1,7 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useHydrated } from '../../hooks/useHydrated';
+import { useWakeLockSupported } from '../../hooks/useWakeLockSupported';
 import { EFFECTS, type Effect } from './renderers';
 
 type WakeLockSentinelLike = {
@@ -19,6 +21,15 @@ type NavigatorWithWakeLock = Navigator & {
 const SPEEDS = [0.5, 1, 2, 3] as const;
 const SPEED_LABELS = ['½×', '1×', '2×', '3×'] as const;
 type Speed = typeof SPEEDS[number];
+
+function loadSpeed(): Speed {
+  try {
+    const saved = Number(localStorage.getItem('nl-speed'));
+    return SPEEDS.find((s) => s === saved) ?? 1;
+  } catch {
+    return 1;
+  }
+}
 
 /**
  * Low-resolution canvas stretched to fill the screen, animated with
@@ -79,8 +90,11 @@ export default function NightlightClient() {
   const [patternIdx, setPatternIdx] = useState(0);
   const [menuVisible, setMenuVisible] = useState(false);
   const [stayOnEnabled, setStayOnEnabled] = useState(false);
-  const [wakeLockSupported, setWakeLockSupported] = useState(false);
-  const [speed, setSpeed] = useState<Speed>(1);
+  const wakeLockSupported = useWakeLockSupported();
+  const hydrated = useHydrated();
+  const savedSpeed = useMemo<Speed>(() => (hydrated ? loadSpeed() : 1), [hydrated]);
+  const [chosenSpeed, setChosenSpeed] = useState<Speed | null>(null);
+  const speed = chosenSpeed ?? savedSpeed;
 
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -109,20 +123,6 @@ export default function NightlightClient() {
   };
 
   useEffect(() => {
-    if (typeof navigator !== 'undefined') {
-      try {
-        setWakeLockSupported(Boolean((navigator as NavigatorWithWakeLock).wakeLock?.request));
-      } catch { setWakeLockSupported(false); }
-    }
-
-    // Restore persisted speed
-    try {
-      const saved = localStorage.getItem('nl-speed');
-      if (saved && SPEEDS.includes(Number(saved) as Speed)) {
-        setSpeed(Number(saved) as Speed);
-      }
-    } catch { /* ignore */ }
-
     const onVisibility = () => {
       if (document.visibilityState === 'visible' && stayOnEnabled && !wakeLockRef.current) {
         void requestWakeLock();
@@ -145,7 +145,7 @@ export default function NightlightClient() {
   };
 
   const changeSpeed = (s: Speed) => {
-    setSpeed(s);
+    setChosenSpeed(s);
     try { localStorage.setItem('nl-speed', String(s)); } catch { /* ignore */ }
   };
 
