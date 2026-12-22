@@ -22,6 +22,8 @@ type Dispatch = React.Dispatch<GameAction>;
 
 type WarpProtocolClientProps = {
   initialSeed?: string;
+  /** Used for the first game when there is no `initialSeed`. */
+  randomSeed: string;
   initialMode?: GameMode;
   initialDailyDate?: string;
 };
@@ -525,10 +527,11 @@ function HowToPlay() {
 
 // ---------------------------------------------------------------------------
 
-export default function WarpProtocolClient({ initialSeed, initialMode = 'random', initialDailyDate }: WarpProtocolClientProps) {
+export default function WarpProtocolClient({ initialSeed, randomSeed, initialMode = 'random', initialDailyDate }: WarpProtocolClientProps) {
   const router = useRouter();
   const pathname = usePathname();
-  const seed = useMemo(() => (initialSeed && initialSeed.trim() ? initialSeed.trim() : generateSeed()), [initialSeed]);
+  // Kept from the first render: `randomSeed` is different every time the server renders the page.
+  const [seed] = useState(() => initialSeed?.trim() || randomSeed);
   const [state, dispatch] = useReducer(reduceGameState, seed, (startingSeed) =>
     createInitialState(startingSeed, { mode: initialMode, dailyDate: initialDailyDate ?? null }),
   );

@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import WarpProtocolClient from './WarpProtocolClient';
 import { GameMode } from './types';
-import { generateDailySeed } from './engine';
+import { generateDailySeed, generateSeed } from './engine';
 
 export const metadata: Metadata = {
   title: "Warp Protocol",
@@ -25,5 +25,13 @@ export default async function WarpProtocolPage({ searchParams }: PageProps) {
   const dailyDate = mode === 'daily' ? resolvedDailyDate : undefined;
   const initialSeed = mode === 'daily' ? seed ?? generateDailySeed(resolvedDailyDate) : seed;
 
-  return <WarpProtocolClient initialSeed={initialSeed} initialMode={mode} initialDailyDate={dailyDate} />;
+  return (
+    <WarpProtocolClient
+      initialSeed={initialSeed}
+      // Picked here, not in the client, so the server and browser render the same game.
+      randomSeed={generateSeed()}
+      initialMode={mode}
+      initialDailyDate={dailyDate}
+    />
+  );
 }
