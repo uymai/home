@@ -31,6 +31,31 @@ function snap(arr: number[], comparing: number[], swapping: number[], sorted: Se
   };
 }
 
+/** Slides arr[i] left into place among the already sorted arr[lo..i-1], one swap at a time. */
+function insertStep(arr: number[], lo: number, i: number, sorted: Set<number>, steps: SortStep[]) {
+  for (let j = i; j > lo; j--) {
+    steps.push(snap(arr, [j - 1, j], [], sorted));
+    if (arr[j - 1] <= arr[j]) break;
+    [arr[j - 1], arr[j]] = [arr[j], arr[j - 1]];
+    steps.push(snap(arr, [], [j - 1, j], sorted));
+  }
+}
+
+/**
+ * Merges the sorted runs arr[lo..mid] and arr[mid+1..hi]. Every step shows the merged part, then what
+ * is left of each run, so no bar is ever missing or drawn twice.
+ */
+function mergeRuns(arr: number[], lo: number, mid: number, hi: number, sorted: Set<number>, steps: SortStep[]) {
+  const left = arr.slice(lo, mid + 1);
+  const right = arr.slice(mid + 1, hi + 1);
+  for (let k = lo; k <= hi; k++) {
+    if (left.length && right.length) steps.push(snap(arr, [k, k + left.length], [], sorted));
+    const next = !right.length || (left.length && left[0] <= right[0]) ? left.shift()! : right.shift()!;
+    arr.splice(k, hi + 1 - k, next, ...left, ...right);
+    steps.push(snap(arr, [], [k], sorted));
+  }
+}
+
 function bubbleSteps(input: number[]): SortStep[] {
   const arr = [...input];
   const n = arr.length;
@@ -90,15 +115,7 @@ function insertionSteps(input: number[]): SortStep[] {
   steps.push(snap(arr, [], [], sorted));
 
   for (let i = 1; i < n; i++) {
-    const key = arr[i];
-    let j = i - 1;
-    steps.push(snap(arr, [i, j < 0 ? 0 : j], [], sorted));
-    while (j >= 0 && arr[j] > key) {
-      arr[j + 1] = arr[j];
-      steps.push(snap(arr, [], [j + 1, j], sorted));
-      j--;
-    }
-    arr[j + 1] = key;
+    insertStep(arr, 0, i, sorted, steps);
     for (let k = 0; k <= i; k++) sorted.add(k);
     steps.push(snap(arr, [], [], sorted));
   }
@@ -159,32 +176,7 @@ function mergeSteps(input: number[]): SortStep[] {
   const steps: SortStep[] = [];
   steps.push(snap(arr, [], [], sorted));
 
-  function merge(lo: number, mid: number, hi: number) {
-    const left = arr.slice(lo, mid + 1);
-    const right = arr.slice(mid + 1, hi + 1);
-    let i = 0, j = 0, k = lo;
-
-    while (i < left.length && j < right.length) {
-      steps.push(snap(arr, [lo + i, mid + 1 + j], [], sorted));
-      if (left[i] <= right[j]) {
-        arr[k] = left[i++];
-      } else {
-        arr[k] = right[j++];
-      }
-      steps.push(snap(arr, [], [k], sorted));
-      k++;
-    }
-    while (i < left.length) {
-      arr[k] = left[i++];
-      steps.push(snap(arr, [], [k], sorted));
-      k++;
-    }
-    while (j < right.length) {
-      arr[k] = right[j++];
-      steps.push(snap(arr, [], [k], sorted));
-      k++;
-    }
-  }
+  const merge = (lo: number, mid: number, hi: number) => mergeRuns(arr, lo, mid, hi, sorted, steps);
 
   let width = 1;
   while (width < n) {
@@ -252,38 +244,12 @@ function timSteps(input: number[]): SortStep[] {
   steps.push(snap(arr, [], [], sorted));
 
   function insertionSortRange(lo: number, hi: number) {
-    for (let i = lo + 1; i <= hi; i++) {
-      const key = arr[i];
-      let j = i - 1;
-      steps.push(snap(arr, [i, j < lo ? lo : j], [], sorted));
-      while (j >= lo && arr[j] > key) {
-        arr[j + 1] = arr[j];
-        steps.push(snap(arr, [], [j + 1, j], sorted));
-        j--;
-      }
-      arr[j + 1] = key;
-    }
+    for (let i = lo + 1; i <= hi; i++) insertStep(arr, lo, i, sorted, steps);
     for (let k = lo; k <= hi; k++) sorted.add(k);
     steps.push(snap(arr, [], [], sorted));
   }
 
-  function merge(lo: number, mid: number, hi: number) {
-    const left = arr.slice(lo, mid + 1);
-    const right = arr.slice(mid + 1, hi + 1);
-    let i = 0, j = 0, k = lo;
-    while (i < left.length && j < right.length) {
-      steps.push(snap(arr, [lo + i, mid + 1 + j], [], sorted));
-      if (left[i] <= right[j]) {
-        arr[k] = left[i++];
-      } else {
-        arr[k] = right[j++];
-      }
-      steps.push(snap(arr, [], [k], sorted));
-      k++;
-    }
-    while (i < left.length) { arr[k] = left[i++]; steps.push(snap(arr, [], [k], sorted)); k++; }
-    while (j < right.length) { arr[k] = right[j++]; steps.push(snap(arr, [], [k], sorted)); k++; }
-  }
+  const merge = (lo: number, mid: number, hi: number) => mergeRuns(arr, lo, mid, hi, sorted, steps);
 
   for (let start = 0; start < n; start += RUN) {
     insertionSortRange(start, Math.min(start + RUN - 1, n - 1));
@@ -488,7 +454,7 @@ def sift_down(arr, root, size):
     timeComplexity: { best: "O(n)", avg: "O(n log n)", worst: "O(n log n)" },
     spaceComplexity: "O(n)",
     stable: true,
-    funFact: "Tim Peters invented Tim Sort in 2002, just for Python. It worked so well that Java, Android, and the JavaScript in the Chrome web browser started using it too!",
+    funFact: "Tim Peters invented Tim Sort in 2002, just for Python. It worked so well that Java, Android, and the JavaScript in the Chrome web browser started using it too! Python keeps tuning it: since version 3.11, it uses a clever rule called \"powersort\" to pick which chunks to join first.",
     pythonCode: `# Python's built-in list.sort() IS Tim Sort!
 # Here's a simplified version showing the key ideas:
 
@@ -509,6 +475,26 @@ def tim_sort(arr):
             if mid < hi:
                 merge_inplace(arr, lo, mid, hi)
         size *= 2
-    return arr`,
+    return arr
+
+def insertion_sort(arr, start, end):
+    for i in range(start + 1, end):
+        key = arr[i]
+        j = i - 1
+        while j >= start and arr[j] > key:
+            arr[j + 1] = arr[j]
+            j -= 1
+        arr[j + 1] = key
+
+def merge_inplace(arr, lo, mid, hi):
+    left, right = arr[lo:mid], arr[mid:hi]
+    i = j = 0
+    for k in range(lo, hi):
+        if j == len(right) or (i < len(left) and left[i] <= right[j]):
+            arr[k] = left[i]
+            i += 1
+        else:
+            arr[k] = right[j]
+            j += 1`,
   },
 ];

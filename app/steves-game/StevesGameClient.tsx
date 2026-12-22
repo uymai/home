@@ -490,7 +490,7 @@ export default function StevesGameClient() {
           </div>
 
           <p className="text-xs text-gray-400 dark:text-gray-600">
-            Scoring: 1st guess = $5 &bull; each additional guess −$1 &bull; 6+ guesses means you owe Steve
+            Scoring: 1st guess = $5 &bull; each additional guess −$1 &bull; 6 guesses breaks even &bull; 7 or more and you owe Steve
           </p>
         </div>
       )}

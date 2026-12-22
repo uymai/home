@@ -53,16 +53,16 @@ const PROBLEMS: ProblemCard[] = [
     kidName: 'Visit All Your Friends',
     realName: 'Traveling Salesman Problem',
     description:
-      "You want to ride your bike to 10 friends' houses and then go home. What is the shortest trip that visits every house? With 3 friends it's easy. With 30 friends it's a nightmare.",
+      "You want to ride your bike to 10 friends' houses and then go home. Is there a way to do it in less than 20 km? With 3 friends it's easy to work out. With 30 friends it's a nightmare.",
     hardExplanation:
-      "With 10 friends, there are 3,628,800 different orders you could visit them in. With 20 friends, there are about 2.4 billion billion orders! A computer that checks a billion trips every second would need 77 years to try them all. Nobody knows a fast trick that always finds the very best trip.",
+      "With 10 friends, there are 3,628,800 different orders you could visit them in. With 20 friends, there are about 2.4 billion billion orders! A computer that checks a billion trips every second would need 77 years to try them all. Nobody knows a fast trick that always gets the right answer.",
   },
   {
     emoji: '🎒',
     kidName: 'Pack Your Backpack',
     realName: 'Knapsack Problem',
     description:
-      "Your backpack can only hold 8 pounds. Each thing you could bring has a weight and a fun score. Which things fit in the bag AND give you the most fun?",
+      "Your backpack can only hold 8 pounds. Each thing you could bring has a weight and a fun score. Can you pack at least 30 points of fun without going over?",
     hardExplanation:
       "With 8 things, there are only 256 ways to pack. Easy! Each new thing doubles the number of ways. With 100 things, there are about 1,000,000,000,000,000,000,000,000,000,000 ways (a 1 with 30 zeros). A computer checking a billion ways every second would need about 40 trillion years. That's thousands of times longer than the universe has existed!",
   },
@@ -137,7 +137,7 @@ export default function NPCompleteExplainer() {
         <p className="text-gray-700 dark:text-gray-300">
           That&apos;s the big idea behind NP-Complete problems. <strong>Checking an answer is quick. Finding the answer
           can be so slow that, for big puzzles, even the fastest computer would need longer than the universe has
-          existed.</strong>
+          existed.</strong> At least, that&apos;s true for every method anyone has found so far.
         </p>
         <p className="text-gray-700 dark:text-gray-300">
           Computer scientists sort problems into groups. Here are the three you need to know:
@@ -160,7 +160,9 @@ export default function NPCompleteExplainer() {
       <section className="flex flex-col gap-4">
         <h2 className="text-2xl font-bold">🧩 Famous NP-Complete Problems</h2>
         <p className="text-gray-600 dark:text-gray-400 text-sm">
-          Each of these sounds simple. The trouble starts when you want the PERFECT answer for a really big one.
+          Each of these is a yes-or-no question. If someone shows you a trip that&apos;s under 20 km, you can check it
+          quickly by adding up the distances. Finding that trip yourself is the hard part. Asking for the very BEST trip
+          is at least as hard, because then even checking the answer is tough!
         </p>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           {PROBLEMS.map((p) => (
@@ -251,7 +253,9 @@ export default function NPCompleteExplainer() {
             <p className="text-xs text-gray-600 dark:text-gray-400 mt-1">
               With 8 things, the computer tried all <strong>256 ways to pack</strong> in the blink of an eye.
               But every new thing doubles the number of ways. With 100 things, trying them all would take trillions
-              of years. That&apos;s why packing problems like this one are NP-Complete.
+              of years. Having lots of choices isn&apos;t what makes a problem hard, though. A list of names can be put in a
+              huge number of orders, but there&apos;s a fast trick for sorting it. For packing, nobody has found a trick
+              that&apos;s always fast.
             </p>
           </div>
         )}

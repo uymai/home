@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
+import { factorial, formatN, formatOps, logAxis, solveFactorial, solveNlogN } from "./math";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -24,56 +25,6 @@ interface ComplexityDef {
   speedSolve: (n: number, mult: number) => number | null;
   code: string;
   description: string;
-}
-
-// ─── Math helpers ─────────────────────────────────────────────────────────────
-
-function factorial(n: number): number {
-  if (n <= 1) return 1;
-  let r = 1;
-  for (let i = 2; i <= n; i++) r *= i;
-  return r;
-}
-
-function solveNlogN(refN: number, mult: number): number {
-  const target = refN * Math.log2(refN) * mult;
-  let lo = refN;
-  let hi = refN * mult + 2;
-  for (let i = 0; i < 80; i++) {
-    const mid = (lo + hi) / 2;
-    if (mid * Math.log2(Math.max(mid, 1)) < target) lo = mid;
-    else hi = mid;
-  }
-  return lo;
-}
-
-function solveFactorial(refN: number, mult: number): number | null {
-  const target = factorial(refN) * mult;
-  if (!isFinite(target)) return null;
-  let n = refN;
-  while (n < 20 && factorial(n + 1) <= target) n++;
-  return n;
-}
-
-function formatN(n: number | null, decimals = 0): string {
-  if (n === null) return "overflow";
-  if (!isFinite(n)) return "∞";
-  const v = Math.round(n);
-  if (v >= 1e15) return `10^${Math.floor(Math.log10(v))}`;
-  if (v >= 1e12) return `${(v / 1e12).toFixed(1)}T`;
-  if (v >= 1e9) return `${(v / 1e9).toFixed(1)}B`;
-  if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
-  if (v >= 1e3) return `${(v / 1e3).toFixed(decimals)}k`;
-  return String(v);
-}
-
-function formatOps(y: number): string {
-  if (!isFinite(y)) return "∞";
-  if (y >= 1e12) return `${(y / 1e12).toFixed(1)}T`;
-  if (y >= 1e9) return `${(y / 1e9).toFixed(1)}B`;
-  if (y >= 1e6) return `${(y / 1e6).toFixed(1)}M`;
-  if (y >= 1e3) return `${(y / 1e3).toFixed(1)}k`;
-  return String(Math.round(y));
 }
 
 // ─── Complexity definitions ───────────────────────────────────────────────────
@@ -236,7 +187,8 @@ function fibNaive(n: number): number {
   return fibNaive(n - 1) + fibNaive(n - 2);
 }
 
-// Each call spawns two more calls.
+// Each call spawns two more calls. (The exact growth is
+// about 1.6ⁿ, so O(2ⁿ) is a safe upper limit.)
 // fib(40) makes ~330 million calls.
 // fib(50) makes ~40 billion calls.
 // fib(100) would take thousands of years!
@@ -342,7 +294,7 @@ export default function BigOVisualizer() {
     new Set(["ON", "ON2"])
   );
   const [active, setActive] = useState<ComplexityKey>("ON2");
-  const [refN, setRefN] = useState(10);
+  const [pickedN, setPickedN] = useState(10);
   const [logScale, setLogScale] = useState(false);
   const [tooltip, setTooltip] = useState<{ x: number; y: number; n: number } | null>(null);
   const [copied, setCopied] = useState(false);
@@ -352,6 +304,9 @@ export default function BigOVisualizer() {
   const selectedDefs = COMPLEXITIES.filter((d) => selected.has(d.key));
   const hasExplosive = selectedDefs.some((d) => EXPLOSIVE.includes(d.key));
   const domainMax = Math.max(...selectedDefs.map((d) => d.maxN));
+
+  // The graph can get narrower than the picked n when a curve is removed
+  const refN = Math.min(pickedN, domainMax);
 
   // Turn on log scale when the first explosive complexity is added
   function enableLogScaleFor(key: ComplexityKey) {
@@ -390,17 +345,22 @@ export default function BigOVisualizer() {
   }, [selected, domainMax]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Compute scale
-  const { toSvgY, rangeMax } = useMemo(() => {
-    const allYs = curves.flatMap(({ pts }) =>
-      pts.map(({ raw }) => (logScale ? Math.log10(raw + 1) : raw))
-    );
-    const maxY = Math.max(...allYs.filter(isFinite), 1) * 1.05;
+  const { toSvgY, yTicks, logStep } = useMemo(() => {
+    const maxRaw = Math.max(...curves.flatMap(({ pts }) => pts.map(({ raw }) => raw)).filter(isFinite), 1);
+    if (logScale) {
+      const axis = logAxis(maxRaw);
+      const toY = (raw: number) => PAD_T + CH - (Math.log10(Math.max(raw, 1)) / axis.top) * CH;
+      return {
+        toSvgY: toY,
+        yTicks: axis.ticks.map((power) => ({ y: PAD_T + CH - (power / axis.top) * CH, label: `10^${power}` })),
+        logStep: axis.step,
+      };
+    }
+    const top = maxRaw * 1.05;
     return {
-      rangeMax: maxY,
-      toSvgY: (raw: number) => {
-        const v = logScale ? Math.log10(raw + 1) : raw;
-        return PAD_T + CH - (v / maxY) * CH;
-      },
+      toSvgY: (raw: number) => PAD_T + CH - (raw / top) * CH,
+      yTicks: [0, 0.25, 0.5, 0.75, 1].map((frac) => ({ y: PAD_T + CH - frac * CH, label: formatOps(frac * top) })),
+      logStep: 1,
     };
   }, [curves, logScale]);
 
@@ -413,12 +373,6 @@ export default function BigOVisualizer() {
       .filter(({ raw }) => isFinite(raw) && raw >= 0)
       .map(({ n, raw }) => `${toSvgX(n).toFixed(1)},${toSvgY(raw).toFixed(1)}`)
       .join(" ");
-  }
-
-  // Y-axis tick labels
-  function yTickLabel(frac: number): string {
-    const v = frac * rangeMax;
-    return logScale ? `10^${v.toFixed(1)}` : formatOps(v);
   }
 
   // Hover handler
@@ -439,7 +393,6 @@ export default function BigOVisualizer() {
     setTimeout(() => setCopied(false), 1500);
   }
 
-  const yTicks = [0, 0.25, 0.5, 0.75, 1.0];
   const xTicks = Array.from({ length: 6 }, (_, i) =>
     Math.round(1 + (i * (domainMax - 1)) / 5)
   );
@@ -509,7 +462,8 @@ export default function BigOVisualizer() {
       <div className="bg-slate-950 rounded-xl border border-slate-800 overflow-hidden">
         {logScale && hasExplosive && (
           <div className="px-4 py-2 text-xs text-sky-400 border-b border-slate-800 bg-sky-950/20">
-            Log scale is on. Each step up the side of the graph is 10 times bigger than the one below it.
+            Log scale is on. Each line up the side of the graph is{" "}
+            {logStep === 1 ? "10" : `10^${logStep} (a 1 with ${logStep} zeros)`} times bigger than the one below it.
             Without this, the exponential and factorial curves would shoot off the top and squash all the others flat.
           </div>
         )}
@@ -521,11 +475,10 @@ export default function BigOVisualizer() {
           onMouseLeave={() => setTooltip(null)}
         >
           {/* Grid lines */}
-          {yTicks.map((frac) => {
-            const y = PAD_T + CH - frac * CH;
+          {yTicks.map(({ y, label }) => {
             return (
               <line
-                key={frac}
+                key={label}
                 x1={PAD_L}
                 y1={y}
                 x2={PAD_L + CW}
@@ -569,18 +522,17 @@ export default function BigOVisualizer() {
           />
 
           {/* Y-axis labels */}
-          {yTicks.map((frac) => {
-            const y = PAD_T + CH - frac * CH;
+          {yTicks.map(({ y, label }) => {
             return (
               <text
-                key={frac}
+                key={label}
                 x={PAD_L - 6}
                 y={y + 4}
                 textAnchor="end"
                 fontSize="10"
                 fill="#64748b"
               >
-                {yTickLabel(frac)}
+                {label}
               </text>
             );
           })}
@@ -617,7 +569,7 @@ export default function BigOVisualizer() {
             fill="#475569"
             transform={`rotate(-90, 12, ${PAD_T + CH / 2})`}
           >
-            {logScale ? "log(ops)" : "operations"}
+            operations
           </text>
 
           {/* Curves */}
@@ -702,10 +654,10 @@ export default function BigOVisualizer() {
         <span className="text-sm text-slate-400 whitespace-nowrap">Pick an n:</span>
         <input
           type="range"
-          min={1}
+          min={2}
           max={domainMax}
           value={refN}
-          onChange={(e) => setRefN(Number(e.target.value))}
+          onChange={(e) => setPickedN(Number(e.target.value))}
           className="flex-1 accent-violet-400"
         />
         <span className="text-sm font-mono text-slate-300 w-8 text-right">{refN}</span>
