@@ -1,4 +1,4 @@
-import type { Solve } from './storage';
+import { matchesTarget, type Solve, type Target } from './storage';
 
 /** Formats ms as `s.cc` or `m:ss.cc`. Truncates (never shows a third decimal). */
 export function formatTime(ms: number): string {
@@ -53,4 +53,23 @@ export function chartSeries(solves: Solve[]): ChartPoint[] {
     bestSoFar = Math.min(bestSoFar, s.ms);
     return { index: i + 1, ms: s.ms, runningAvg: sum / (i + 1), bestSoFar };
   });
+}
+
+/**
+ * Times for one target, oldest first. For a cube, `includeSplits` also counts its share of
+ * group runs (those include picking the cube up, so they run a little slower).
+ */
+export function solvesFor(solves: Solve[], target: Target, includeSplits = false): Solve[] {
+  return solves.flatMap((s) => {
+    if (matchesTarget(s, target)) return [s];
+    if (!includeSplits || target.kind !== 'puzzle' || !s.splits) return [];
+    return s.splits.flatMap((split, i) =>
+      split.puzzleId === target.id ? [{ id: `${s.id}:${i}`, ms: split.ms, at: s.at, puzzleId: split.puzzleId }] : [],
+    );
+  });
+}
+
+/** Average time per position in a group, across its runs. */
+export function splitAverages(runs: Solve[], puzzleIds: string[]): (number | null)[] {
+  return puzzleIds.map((_, i) => mean(runs.flatMap((r) => (r.splits?.[i] ? [r.splits[i].ms] : []))));
 }
