@@ -19,6 +19,7 @@ export const RECENT_LIMIT = 5;
 export const DAYS_PER_WEEK = 3;
 export const EMPTY_LOG: Log = { recent: [], days: [] };
 
+const EXPORT_FORMAT = 'pushup-hill';
 const LOG_KEY = 'pushup-hill-log-v1';
 const SESSION_KEY = 'pushup-hill-session-v1';
 const SESSION_MAX_AGE_MS = 2 * 60 * 60_000;
@@ -118,6 +119,38 @@ export function parseLog(raw: string | null): Log {
   } catch {
     return EMPTY_LOG;
   }
+}
+
+export function exportJson(log: Log): string {
+  return JSON.stringify({ format: EXPORT_FORMAT, version: 1, ...log }, null, 2);
+}
+
+/** Adds an exported log to this one. Importing the same file twice changes nothing. Throws if it isn't an export. */
+export function importJson(log: Log, json: string): Log {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    throw new Error('That is not valid JSON.');
+  }
+  const file = parsed as { format?: unknown; days?: unknown } | null;
+  if (file?.format !== EXPORT_FORMAT || !Array.isArray(file.days)) {
+    throw new Error('That file does not look like a Pushup Hill export.');
+  }
+  const incoming = parseLog(json);
+  // Sessions have no id, so each one here cancels out one just like it in the file.
+  const unmatched = [...log.recent];
+  const added = incoming.recent.filter((entry) => {
+    const match = unmatched.findIndex(
+      (own) => own.day === entry.day && own.target === entry.target && own.done === entry.done,
+    );
+    if (match >= 0) unmatched.splice(match, 1);
+    return match < 0;
+  });
+  return {
+    recent: [...log.recent, ...added].sort((a, b) => b.day.localeCompare(a.day)).slice(0, RECENT_LIMIT),
+    days: [...new Set([...log.days, ...incoming.days])].sort(),
+  };
 }
 
 export function parseSession(raw: string | null, now: number): Session | null {

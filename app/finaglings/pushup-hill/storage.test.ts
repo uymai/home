@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { startSession } from './engine';
 import {
-  addEntry, currentStreak, dayKey, dayMessage, daysThisWeek, EMPTY_LOG, isRestDay, Log, parseLog, parseSession,
+  addEntry, currentStreak, dayKey, dayMessage, daysThisWeek, EMPTY_LOG, exportJson, importJson, isRestDay, Log, parseLog, parseSession,
 } from './storage';
 
 const log = (...days: string[]): Log =>
@@ -65,6 +65,29 @@ describe('rest days', () => {
 
 it('uses the local calendar day', () => {
   expect(dayKey(new Date(2026, 0, 5, 23, 59))).toBe('2026-01-05');
+});
+
+describe('export and import', () => {
+  it('restores everything on a new device, and changes nothing the second time', () => {
+    const saved = log(...week1, ...week2, '2026-03-13');
+    const file = exportJson(saved);
+    expect(importJson(EMPTY_LOG, file)).toEqual(saved);
+    expect(importJson(saved, file)).toEqual(saved);
+  });
+
+  it('merges with what is already here', () => {
+    const merged = importJson(log(...week2), exportJson(log(...week1)));
+    expect(merged.days).toEqual([...week1, ...week2]);
+    expect(merged.recent.map((entry) => entry.day)).toEqual([...week1, ...week2].reverse().slice(0, 5));
+    expect(currentStreak(merged, '2026-03-13')).toBe(2);
+  });
+
+  it('refuses other files', () => {
+    expect(() => importJson(EMPTY_LOG, '{')).toThrow('not valid JSON');
+    for (const raw of ['null', '[]', '{"format":"cube-timer","days":[]}', '{"format":"pushup-hill"}']) {
+      expect(() => importJson(EMPTY_LOG, raw)).toThrow('Pushup Hill export');
+    }
+  });
 });
 
 describe('parsing', () => {

@@ -8,14 +8,16 @@ import {
   targetOf,
 } from './engine';
 import {
-  addEntry, currentStreak, dayKey, dayMessage, DAYS_PER_WEEK, daysThisWeek, EMPTY_LOG, Entry, isRestDay, loadLog,
-  loadSession, Log, saveLog, saveSession,
+  addEntry, currentStreak, dayKey, dayMessage, DAYS_PER_WEEK, daysThisWeek, EMPTY_LOG, Entry, exportJson, importJson,
+  isRestDay, loadLog, loadSession, Log, saveLog, saveSession,
 } from './storage';
 
 const PRIMARY =
   'w-full px-5 py-4 bg-orange-700 hover:bg-orange-800 text-white rounded-full text-lg font-semibold transition-colors';
 const SECONDARY =
   'px-6 py-3 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 rounded-full font-semibold transition-colors';
+const SMALL =
+  'px-4 py-2 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 rounded-full text-sm font-medium transition-colors disabled:opacity-40';
 const MUTED = 'text-sm text-gray-600 dark:text-gray-400';
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
@@ -92,8 +94,10 @@ function PushupHill({ restore }: { restore: boolean }) {
   const [session, setSession] = useState<Session | null>(() => (restore ? loadSession(now) : null));
   // What's typed in the target box; null means "use the suggestion".
   const [draft, setDraft] = useState<string | null>(null);
+  const [message, setMessage] = useState('');
   const { stayOnEnabled, wakeLockSupported, toggleWakeLock } = useScreenWakeLock();
   const audioRef = useRef<AudioContext | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const lastTapRef = useRef(-Infinity);
 
   useEffect(() => {
@@ -137,7 +141,34 @@ function PushupHill({ restore }: { restore: boolean }) {
     } catch { /* no sound, no problem */ }
   }
 
+  function onExport() {
+    const url = URL.createObjectURL(new Blob([exportJson(loadLog())], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `pushup-hill-${dayKey(new Date())}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function onImport(file: File | undefined) {
+    if (!file) return;
+    try {
+      const json = await file.text();
+      const before = loadLog();
+      const merged = importJson(before, json);
+      saveLog(merged);
+      setLog(merged);
+      setDraft(null);
+      setMessage(`Imported. ${plural(merged.days.length - before.days.length, 'new day')} added.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Import failed.');
+    }
+    // Lets the same file be picked again.
+    if (fileRef.current) fileRef.current.value = '';
+  }
+
   function start() {
+    setMessage('');
     unlockAudio();
     const time = Date.now();
     setNow(time);
@@ -264,6 +295,21 @@ function PushupHill({ restore }: { restore: boolean }) {
           </button>
         </section>
         <Recent entries={log.recent} />
+        <section className="space-y-2 text-center">
+          <div className="flex justify-center gap-2">
+            <button onClick={onExport} disabled={log.days.length === 0} className={SMALL}>Export</button>
+            <button onClick={() => fileRef.current?.click()} className={SMALL}>Import</button>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="application/json,.json"
+              aria-label="Import file"
+              className="hidden"
+              onChange={(event) => void onImport(event.target.files?.[0])}
+            />
+          </div>
+          <p role="status" className={MUTED}>{message || 'Back up your history or move it to another device.'}</p>
+        </section>
       </div>
     );
   }
