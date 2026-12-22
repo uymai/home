@@ -7,7 +7,10 @@ import {
   advance, buildHill, clampTarget, FIRST_TARGET, formatClock, GOAL, nextTarget, repsDone, Session, startSession, STEP,
   targetOf,
 } from './engine';
-import { addEntry, currentStreak, dayKey, EMPTY_LOG, Entry, loadLog, loadSession, Log, saveLog, saveSession } from './storage';
+import {
+  addEntry, currentStreak, dayKey, dayMessage, DAYS_PER_WEEK, daysThisWeek, EMPTY_LOG, Entry, isRestDay, loadLog,
+  loadSession, Log, saveLog, saveSession,
+} from './storage';
 
 const PRIMARY =
   'w-full px-5 py-4 bg-orange-700 hover:bg-orange-800 text-white rounded-full text-lg font-semibold transition-colors';
@@ -122,7 +125,9 @@ function PushupHill({ restore }: { restore: boolean }) {
   // Finished last time? Go up. Stopped early? Have another go at the same number.
   const suggested = !last ? FIRST_TARGET : last.done < last.target ? last.target : (next ?? last.target);
   const target = draft === null ? suggested : clampTarget(Number(draft));
-  const streak = currentStreak(log, dayKey(new Date(now)));
+  const today = dayKey(new Date(now));
+  const streak = currentStreak(log, today);
+  const trained = daysThisWeek(log, today);
 
   function unlockAudio() {
     // Browsers only allow sound that starts from a tap.
@@ -174,7 +179,12 @@ function PushupHill({ restore }: { restore: boolean }) {
 
   const statusBar = (
     <div className="flex items-center justify-between gap-4 min-h-10">
-      <p className="font-semibold">{streak > 0 ? `${streak}-day streak` : 'No streak yet'}</p>
+      <div>
+        <p className="font-semibold">{streak > 0 ? `${streak}-week streak` : 'No streak yet'}</p>
+        <p className={MUTED}>
+          {trained > DAYS_PER_WEEK ? trained : `${trained} of ${DAYS_PER_WEEK}`} days this week
+        </p>
+      </div>
       {wakeLockSupported && (
         <button
           onClick={toggleWakeLock}
@@ -202,6 +212,7 @@ function PushupHill({ restore }: { restore: boolean }) {
       <div className="space-y-8">
         {statusBar}
         <section className="space-y-5">
+          <p className="text-center text-lg font-semibold">{dayMessage(log, today)}</p>
           <label htmlFor="target" className="block text-center font-semibold">How many pushups today?</label>
           <div className="flex items-center justify-center gap-4">
             <button
@@ -248,7 +259,9 @@ function PushupHill({ restore }: { restore: boolean }) {
             </div>
           )}
           <Hill sets={buildHill(target)} />
-          <button onClick={start} className={PRIMARY}>Start warm-up</button>
+          <button onClick={start} className={PRIMARY}>
+            {isRestDay(log, today) || log.days.includes(today) ? 'Start warm-up anyway' : 'Start warm-up'}
+          </button>
         </section>
         <Recent entries={log.recent} />
       </div>
@@ -266,11 +279,12 @@ function PushupHill({ restore }: { restore: boolean }) {
           <h2 className="text-3xl font-bold">{plural(done, 'pushup')} done</h2>
           <p className={MUTED}>
             {done < targetOf(session)
-              ? `You were going for ${targetOf(session)}. It'll be there tomorrow.`
+              ? `You were going for ${targetOf(session)}. It'll be there next time.`
               : done >= GOAL
                 ? `That's the whole ${GOAL}.`
-                : `${GOAL - done} away from ${GOAL}. See you tomorrow.`}
+                : `${GOAL - done} away from ${GOAL}.`}
           </p>
+          <p className="font-semibold">{dayMessage(log, today)}</p>
         </div>
         <Hill sets={sets} done={setsDone} />
         <button onClick={() => setSession(null)} className={PRIMARY}>Finish</button>

@@ -224,7 +224,7 @@ export default function FinaglingsPage() {
     },
     {
       title: "Pushup Hill",
-      description: "Work up to 100 pushups a day: five sets that climb and come back down, skippable timers, and a streak to protect.",
+      description: "Work up to 100 pushups, three days a week: five sets that climb and come back down, skippable timers, rest days, and a weekly streak to protect.",
       url: "/finaglings/pushup-hill",
       icon: "/window.svg",
       color: "bg-orange-100 dark:bg-orange-950",

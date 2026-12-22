@@ -10,12 +10,14 @@ export type Entry = {
 export type Log = {
   /** Newest first, at most RECENT_LIMIT. */
   recent: Entry[];
-  /** Kept separately because a streak outlives the last few entries. */
-  streak: { count: number; lastDay: string } | null;
+  /** Every day with pushups, once each. Kept separately because a streak outlives the last few entries. */
+  days: string[];
 };
 
 export const RECENT_LIMIT = 5;
-export const EMPTY_LOG: Log = { recent: [], streak: null };
+/** Days of pushups a week needs to count toward the streak. The rest are rest days. */
+export const DAYS_PER_WEEK = 3;
+export const EMPTY_LOG: Log = { recent: [], days: [] };
 
 const LOG_KEY = 'pushup-hill-log-v1';
 const SESSION_KEY = 'pushup-hill-session-v1';
@@ -31,19 +33,60 @@ export function daysBetween(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 }
 
-/** The streak as of today. It survives until a whole day is missed. */
+function addDays(day: string, count: number): string {
+  return new Date(Date.parse(`${day}T00:00:00Z`) + count * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** The Monday of the week a day falls in. */
+function weekStart(day: string): string {
+  return addDays(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7));
+}
+
+/** How many days of the Monday-to-Sunday week containing `day` had pushups. */
+export function daysThisWeek(log: Log, day: string): number {
+  const week = weekStart(day);
+  return log.days.filter((trained) => weekStart(trained) === week).length;
+}
+
+/** Weeks in a row that hit the goal. This week counts once it gets there, and can't break the streak before it ends. */
 export function currentStreak(log: Log, today: string): number {
-  return log.streak && daysBetween(log.streak.lastDay, today) <= 1 ? log.streak.count : 0;
+  let week = weekStart(today);
+  let count = 0;
+  if (daysThisWeek(log, week) >= DAYS_PER_WEEK) count += 1;
+  week = addDays(week, -7);
+  while (daysThisWeek(log, week) >= DAYS_PER_WEEK) {
+    count += 1;
+    week = addDays(week, -7);
+  }
+  return count;
+}
+
+/**
+ * Rest once the week's goal is met, and the day after a workout, unless resting would put the goal out of reach.
+ */
+export function isRestDay(log: Log, day: string): boolean {
+  const needed = DAYS_PER_WEEK - daysThisWeek(log, day);
+  if (needed <= 0) return true;
+  const daysLeftAfter = daysBetween(day, addDays(weekStart(day), 6));
+  return log.days.includes(addDays(day, -1)) && daysLeftAfter >= needed;
+}
+
+/** What to do today, in a sentence or two. */
+export function dayMessage(log: Log, today: string): string {
+  if (log.days.includes(today)) {
+    return isRestDay(log, addDays(today, 1)) ? 'Done for today. Tomorrow is a rest day.' : 'Done for today. Go again tomorrow.';
+  }
+  if (!isRestDay(log, today)) return 'Pushup day.';
+  return daysThisWeek(log, today) >= DAYS_PER_WEEK
+    ? "Rest day. You've hit your goal for the week."
+    : "Rest day. Recover today; it won't hurt your streak.";
 }
 
 export function addEntry(log: Log, entry: Entry): Log {
-  const { streak } = log;
-  const gap = streak ? daysBetween(streak.lastDay, entry.day) : Infinity;
-  let next = { count: 1, lastDay: entry.day };
-  // A gap of zero is a second session today; below zero, the traveller crossed a date line.
-  if (streak && gap <= 0) next = streak;
-  else if (streak && gap === 1) next = { count: streak.count + 1, lastDay: entry.day };
-  return { recent: [entry, ...log.recent].slice(0, RECENT_LIMIT), streak: next };
+  return {
+    recent: [entry, ...log.recent].slice(0, RECENT_LIMIT),
+    days: log.days.includes(entry.day) ? log.days : [...log.days, entry.day],
+  };
 }
 
 const isDay = (value: unknown): value is string =>
@@ -55,15 +98,23 @@ function isEntry(value: unknown): value is Entry {
   return isDay(entry.day) && Number.isFinite(entry.target) && Number.isFinite(entry.done);
 }
 
+/** Logs used to hold a daily streak instead of the days themselves; the days follow from its length. */
+function daysFromOldLog(streak: unknown, recent: Entry[]): string[] {
+  const days = recent.map((entry) => entry.day);
+  const old = streak as { count?: unknown; lastDay?: unknown } | null | undefined;
+  if (old && isDay(old.lastDay) && typeof old.count === 'number') {
+    for (let back = 0; back < Math.min(old.count, 3660); back += 1) days.push(addDays(old.lastDay, -back));
+  }
+  return days;
+}
+
 export function parseLog(raw: string | null): Log {
   if (!raw) return EMPTY_LOG;
   try {
-    const parsed = JSON.parse(raw) as Partial<Log> | null;
-    const streak = parsed?.streak;
-    return {
-      recent: Array.isArray(parsed?.recent) ? parsed.recent.filter(isEntry).slice(0, RECENT_LIMIT) : [],
-      streak: streak && isDay(streak.lastDay) && Number.isFinite(streak.count) ? streak : null,
-    };
+    const parsed = JSON.parse(raw) as (Partial<Log> & { streak?: unknown }) | null;
+    const recent = Array.isArray(parsed?.recent) ? parsed.recent.filter(isEntry).slice(0, RECENT_LIMIT) : [];
+    const days = Array.isArray(parsed?.days) ? parsed.days.filter(isDay) : daysFromOldLog(parsed?.streak, recent);
+    return { recent, days: [...new Set(days)].sort() };
   } catch {
     return EMPTY_LOG;
   }
