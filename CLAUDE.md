@@ -24,6 +24,8 @@ npm run build      # Run tests then build
 npm run test       # Run Vitest tests (also runs before build)
 npm run test:watch # Watch mode tests
 npm run lint       # ESLint (flat config in eslint.config.mjs)
+npm run lint:ci    # ESLint, failing above the current number of warnings
+npm run typecheck  # Generate Next.js route types, then run tsc
 ```
 
 ## Architecture
@@ -48,6 +50,10 @@ The root layout sets a title template (`%s — uymai.net`). Every `page.tsx` exp
 Tests use Vitest. Run `npm test` before committing. The `prebuild` script runs tests automatically.
 
 Test files are colocated with source as `*.test.ts` (e.g., `app/warp-protocol/engine.test.ts`, `app/finaglings/workout-tracker/storage.test.ts`).
+
+## CI
+
+`.github/workflows/ci.yml` runs `lint:ci`, `typecheck` and the tests on every pull request and on `main`. Vercel does the production build. `lint:ci` caps warnings at the current count: when you fix some, lower `--max-warnings` in `package.json`; don't raise it. Dependabot opens grouped dependency updates monthly.
 
 ## Guitar Lizard (`/finaglings/guitar-lizard`)
 
