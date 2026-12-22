@@ -7,12 +7,17 @@ import {
   advance, buildHill, clampTarget, FIRST_TARGET, formatClock, GOAL, nextTarget, repsDone, Session, startSession, STEP,
   targetOf,
 } from './engine';
-import { addEntry, currentStreak, dayKey, EMPTY_LOG, Entry, loadLog, loadSession, Log, saveLog, saveSession } from './storage';
+import {
+  addEntry, currentStreak, dayKey, dayMessage, DAYS_PER_WEEK, daysThisWeek, EMPTY_LOG, Entry, exportJson, importJson,
+  isRestDay, loadLog, loadSession, Log, saveLog, saveSession,
+} from './storage';
 
 const PRIMARY =
   'w-full px-5 py-4 bg-orange-700 hover:bg-orange-800 text-white rounded-full text-lg font-semibold transition-colors';
 const SECONDARY =
   'px-6 py-3 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 rounded-full font-semibold transition-colors';
+const SMALL =
+  'px-4 py-2 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 rounded-full text-sm font-medium transition-colors disabled:opacity-40';
 const MUTED = 'text-sm text-gray-600 dark:text-gray-400';
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
@@ -89,8 +94,10 @@ function PushupHill({ restore }: { restore: boolean }) {
   const [session, setSession] = useState<Session | null>(() => (restore ? loadSession(now) : null));
   // What's typed in the target box; null means "use the suggestion".
   const [draft, setDraft] = useState<string | null>(null);
+  const [message, setMessage] = useState('');
   const { stayOnEnabled, wakeLockSupported, toggleWakeLock } = useScreenWakeLock();
   const audioRef = useRef<AudioContext | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const lastTapRef = useRef(-Infinity);
 
   useEffect(() => {
@@ -122,7 +129,9 @@ function PushupHill({ restore }: { restore: boolean }) {
   // Finished last time? Go up. Stopped early? Have another go at the same number.
   const suggested = !last ? FIRST_TARGET : last.done < last.target ? last.target : (next ?? last.target);
   const target = draft === null ? suggested : clampTarget(Number(draft));
-  const streak = currentStreak(log, dayKey(new Date(now)));
+  const today = dayKey(new Date(now));
+  const streak = currentStreak(log, today);
+  const trained = daysThisWeek(log, today);
 
   function unlockAudio() {
     // Browsers only allow sound that starts from a tap.
@@ -132,7 +141,34 @@ function PushupHill({ restore }: { restore: boolean }) {
     } catch { /* no sound, no problem */ }
   }
 
+  function onExport() {
+    const url = URL.createObjectURL(new Blob([exportJson(loadLog())], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `pushup-hill-${dayKey(new Date())}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function onImport(file: File | undefined) {
+    if (!file) return;
+    try {
+      const json = await file.text();
+      const before = loadLog();
+      const merged = importJson(before, json);
+      saveLog(merged);
+      setLog(merged);
+      setDraft(null);
+      setMessage(`Imported. ${plural(merged.days.length - before.days.length, 'new day')} added.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Import failed.');
+    }
+    // Lets the same file be picked again.
+    if (fileRef.current) fileRef.current.value = '';
+  }
+
   function start() {
+    setMessage('');
     unlockAudio();
     const time = Date.now();
     setNow(time);
@@ -174,7 +210,12 @@ function PushupHill({ restore }: { restore: boolean }) {
 
   const statusBar = (
     <div className="flex items-center justify-between gap-4 min-h-10">
-      <p className="font-semibold">{streak > 0 ? `${streak}-day streak` : 'No streak yet'}</p>
+      <div>
+        <p className="font-semibold">{streak > 0 ? `${streak}-week streak` : 'No streak yet'}</p>
+        <p className={MUTED}>
+          {trained > DAYS_PER_WEEK ? trained : `${trained} of ${DAYS_PER_WEEK}`} days this week
+        </p>
+      </div>
       {wakeLockSupported && (
         <button
           onClick={toggleWakeLock}
@@ -202,6 +243,7 @@ function PushupHill({ restore }: { restore: boolean }) {
       <div className="space-y-8">
         {statusBar}
         <section className="space-y-5">
+          <p className="text-center text-lg font-semibold">{dayMessage(log, today)}</p>
           <label htmlFor="target" className="block text-center font-semibold">How many pushups today?</label>
           <div className="flex items-center justify-center gap-4">
             <button
@@ -248,9 +290,26 @@ function PushupHill({ restore }: { restore: boolean }) {
             </div>
           )}
           <Hill sets={buildHill(target)} />
-          <button onClick={start} className={PRIMARY}>Start warm-up</button>
+          <button onClick={start} className={PRIMARY}>
+            {isRestDay(log, today) || log.days.includes(today) ? 'Start warm-up anyway' : 'Start warm-up'}
+          </button>
         </section>
         <Recent entries={log.recent} />
+        <section className="space-y-2 text-center">
+          <div className="flex justify-center gap-2">
+            <button onClick={onExport} disabled={log.days.length === 0} className={SMALL}>Export</button>
+            <button onClick={() => fileRef.current?.click()} className={SMALL}>Import</button>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="application/json,.json"
+              aria-label="Import file"
+              className="hidden"
+              onChange={(event) => void onImport(event.target.files?.[0])}
+            />
+          </div>
+          <p role="status" className={MUTED}>{message || 'Back up your history or move it to another device.'}</p>
+        </section>
       </div>
     );
   }
@@ -266,11 +325,12 @@ function PushupHill({ restore }: { restore: boolean }) {
           <h2 className="text-3xl font-bold">{plural(done, 'pushup')} done</h2>
           <p className={MUTED}>
             {done < targetOf(session)
-              ? `You were going for ${targetOf(session)}. It'll be there tomorrow.`
+              ? `You were going for ${targetOf(session)}. It'll be there next time.`
               : done >= GOAL
                 ? `That's the whole ${GOAL}.`
-                : `${GOAL - done} away from ${GOAL}. See you tomorrow.`}
+                : `${GOAL - done} away from ${GOAL}.`}
           </p>
+          <p className="font-semibold">{dayMessage(log, today)}</p>
         </div>
         <Hill sets={sets} done={setsDone} />
         <button onClick={() => setSession(null)} className={PRIMARY}>Finish</button>
