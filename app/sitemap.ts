@@ -23,6 +23,7 @@ const PATHS = [
   "/finaglings/dart-checkout",
   "/finaglings/hawkins-legion-darts",
   "/finaglings/workout-tracker",
+  "/finaglings/pushup-hill",
   "/steves-game",
   "/number-grid",
   "/magic-square",
