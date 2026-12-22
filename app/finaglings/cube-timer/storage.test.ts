@@ -5,13 +5,14 @@ import {
   assignUnsorted,
   clearSolves,
   deleteSolve,
-  DEFAULT_LIBRARY,
+  EMPTY_LIBRARY,
   exportJson,
   importJson,
   loadLibrary,
   loadSolves,
   resolveTarget,
   saveLibrary,
+  type Library,
   type Target,
 } from './storage';
 import { averageOfLast, best, chartSeries, formatTime, mean, solvesFor, splitAverages } from './stats';
@@ -86,6 +87,18 @@ describe('storage', () => {
 });
 
 describe('cubes and groups', () => {
+  const LIBRARY: Library = {
+    puzzles: ['2x2', '3x3', '4x4', '5x5'].map((type) => ({ id: `cube-${type}`, name: type, type })),
+    groups: [{ id: 'group-2x2-4x4', name: 'Small pair', puzzleIds: ['cube-2x2', 'cube-4x4'] }],
+  };
+  beforeEach(() => void saveLibrary(LIBRARY));
+
+  it('starts with no cubes, timing into unsorted', () => {
+    globalThis.localStorage.removeItem('cube-timer-library-v1');
+    expect(loadLibrary()).toEqual(EMPTY_LIBRARY);
+    expect(resolveTarget(null, EMPTY_LIBRARY)).toEqual({ kind: 'unsorted' });
+  });
+
   const two: Target = { kind: 'puzzle', id: 'cube-2x2' };
   const pair: Target = { kind: 'group', id: 'group-2x2-4x4' };
   const run = (a: number, b: number) =>
@@ -126,7 +139,7 @@ describe('cubes and groups', () => {
     const json = exportJson(loadLibrary(), run(6000, 60000), pair);
     clearSolves();
     saveLibrary({
-      ...DEFAULT_LIBRARY,
+      ...LIBRARY,
       groups: [{ id: 'group-2x2-4x4', name: 'Changed', puzzleIds: ['cube-2x2', 'cube-5x5'] }],
     });
     const result = importJson(json);
@@ -144,10 +157,10 @@ describe('cubes and groups', () => {
     expect(() => importJson('{"solves":[],"puzzles":[],"groups":[{"id":"g","name":"g","puzzleIds":["x"]}]}')).toThrow(
       'cube timer export',
     );
-    expect(loadLibrary()).toEqual(DEFAULT_LIBRARY);
+    expect(loadLibrary()).toEqual(LIBRARY);
   });
 
   it('falls back to the first cube when the target is gone', () => {
-    expect(resolveTarget({ kind: 'group', id: 'gone' }, DEFAULT_LIBRARY)).toEqual(two);
+    expect(resolveTarget({ kind: 'group', id: 'gone' }, LIBRARY)).toEqual(two);
   });
 });

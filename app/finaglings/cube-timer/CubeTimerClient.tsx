@@ -1,14 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import LibraryEditor from './LibraryEditor';
+import { GroupForm, PuzzleForm } from './LibraryForms';
 import {
   addGroupRun,
   addSolve,
   assignUnsorted,
   clearSolves,
-  DEFAULT_LIBRARY,
   deleteSolve,
+  EMPTY_LIBRARY,
   exportJson,
   importJson,
   loadLibrary,
@@ -18,6 +18,7 @@ import {
   resolveTarget,
   saveLibrary,
   saveTarget,
+  upsert,
   type Library,
   type Solve,
   type Split,
@@ -111,10 +112,24 @@ function Chip({ label, active, disabled, onClick }: { label: string; active: boo
   );
 }
 
+function AddChip({ label, disabled, onClick }: { label: string; disabled: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className="px-3 py-2 rounded-full text-sm border border-dashed border-blue-500 text-blue-700 dark:text-blue-300 disabled:opacity-50"
+    >
+      + {label}
+    </button>
+  );
+}
+
 export default function CubeTimerClient() {
   const [allSolves, setSolves] = useState<Solve[]>([]);
-  const [library, setLibrary] = useState<Library>(DEFAULT_LIBRARY);
-  const [target, setTarget] = useState<Target>(() => resolveTarget(null, DEFAULT_LIBRARY));
+  const [library, setLibrary] = useState<Library>(EMPTY_LIBRARY);
+  const [target, setTarget] = useState<Target>({ kind: 'unsorted' });
+  const [form, setForm] = useState<'add-cube' | 'add-group' | 'edit' | null>(null);
   const [includeSplits, setIncludeSplits] = useState(false);
   const [splits, setSplits] = useState<Split[]>([]);
   const splitsRef = useRef<Split[]>([]);
@@ -141,12 +156,26 @@ export default function CubeTimerClient() {
     saveTarget(t);
     setDisplayMs(0);
     setSplits([]);
+    setForm(null);
   };
 
-  const updateLibrary = (next: Library) => {
+  const saveItem = (next: Library, t: Target) => {
     setLibrary(saveLibrary(next));
-    const t = resolveTarget(target, next);
-    if (JSON.stringify(t) !== JSON.stringify(target)) choose(t);
+    choose(t);
+  };
+
+  const deleteTarget = () => {
+    if (target.kind === 'unsorted') return;
+    const n = allSolves.filter((x) => matchesTarget(x, target)).length;
+    const times = n ? ` and its ${n} time${n === 1 ? '' : 's'}` : '';
+    const name = group?.name ?? puzzleName(target.id);
+    if (!window.confirm(`Delete ${name}${times}? This cannot be undone.`)) return;
+    if (n) setSolves(clearSolves(target));
+    const next = {
+      puzzles: library.puzzles.filter((p) => p.id !== target.id),
+      groups: library.groups.filter((g) => g.id !== target.id),
+    };
+    saveItem(next, resolveTarget(null, next));
   };
 
   const start = useCallback(() => {
@@ -278,7 +307,8 @@ export default function CubeTimerClient() {
   const hasUnsorted = allSolves.some((s) => matchesTarget(s, { kind: 'unsorted' }));
   const hasSplits = target.kind === 'puzzle' && allSolves.some((s) => s.splits?.some((x) => x.puzzleId === target.id));
   const ownCount = allSolves.filter((s) => matchesTarget(s, target)).length;
-  const targetName = group?.name ?? (target.kind === 'puzzle' ? puzzleName(target.id) : 'Unsorted');
+  const targetName = group?.name ?? (target.kind === 'puzzle' ? puzzleName(target.id) : library.puzzles.length ? 'Unsorted' : 'Your times');
+  const puzzle = target.kind === 'puzzle' ? library.puzzles.find((p) => p.id === target.id) : undefined;
   const groupAverages = group ? splitAverages(solves, group.puzzleIds) : [];
 
   const times = solves.map((s) => s.ms);
@@ -307,6 +337,9 @@ export default function CubeTimerClient() {
       const result = importJson(await file.text());
       setSolves(result.solves);
       setLibrary(result.library);
+      if (target.kind === 'unsorted' && result.library.puzzles.length && !result.solves.some((x) => matchesTarget(x, target))) {
+        choose(resolveTarget(null, result.library));
+      }
       const { solves: s, puzzles: p, groups: g } = result.added;
       const count = (n: number, word: string) => `${n} new ${word}${n === 1 ? '' : 's'}`;
       setMessage(`Imported ${count(s, 'time')}, ${count(p, 'cube')} and ${count(g, 'group')}.`);
@@ -343,11 +376,12 @@ export default function CubeTimerClient() {
               onClick={() => choose({ kind: 'puzzle', id: p.id })}
             />
           ))}
-          {(hasUnsorted || target.kind === 'unsorted') && (
+          {(hasUnsorted || (target.kind === 'unsorted' && library.puzzles.length > 0)) && (
             <Chip label="Unsorted" active={target.kind === 'unsorted'} disabled={phase !== 'idle'} onClick={() => choose({ kind: 'unsorted' })} />
           )}
+          <AddChip label="Add cube" disabled={phase !== 'idle'} onClick={() => setForm('add-cube')} />
         </div>
-        {library.groups.length > 0 && (
+        {(library.groups.length > 0 || library.puzzles.length > 1) && (
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs uppercase tracking-wide text-gray-500 w-14">Groups</span>
             {library.groups.map((g) => (
@@ -359,7 +393,39 @@ export default function CubeTimerClient() {
                 onClick={() => choose({ kind: 'group', id: g.id })}
               />
             ))}
+            {library.puzzles.length > 1 && (
+              <AddChip label="Add group" disabled={phase !== 'idle'} onClick={() => setForm('add-group')} />
+            )}
           </div>
+        )}
+        {(puzzle || group) && form === null && (
+          <button type="button" disabled={phase !== 'idle'} onClick={() => setForm('edit')} className="text-sm underline text-gray-600 dark:text-gray-400 disabled:opacity-50">
+            Edit {targetName}
+          </button>
+        )}
+        {library.puzzles.length === 0 && form === null && (
+          <p className="text-sm text-gray-500">Add your cubes with any label you like, then switch between them here. With two or more you can make groups.</p>
+        )}
+        {phase === 'idle' && (form === 'add-cube' || (form === 'edit' && puzzle)) && (
+          <PuzzleForm
+            key={form === 'edit' ? puzzle?.id : 'new'}
+            initial={form === 'edit' ? puzzle : undefined}
+            inGroup={form === 'edit' && library.groups.some((g) => g.puzzleIds.includes(puzzle!.id))}
+            onSave={(p) => saveItem({ ...library, puzzles: upsert(library.puzzles, p) }, { kind: 'puzzle', id: p.id })}
+            onCancel={() => setForm(null)}
+            onDelete={deleteTarget}
+          />
+        )}
+        {phase === 'idle' && (form === 'add-group' || (form === 'edit' && group)) && (
+          <GroupForm
+            key={form === 'edit' ? group?.id : 'new'}
+            initial={form === 'edit' ? group : undefined}
+            puzzles={library.puzzles}
+            cubesLocked={form === 'edit' && ownCount > 0}
+            onSave={(g) => saveItem({ ...library, groups: upsert(library.groups, g) }, { kind: 'group', id: g.id })}
+            onCancel={() => setForm(null)}
+            onDelete={deleteTarget}
+          />
         )}
       </section>
 
@@ -423,7 +489,7 @@ export default function CubeTimerClient() {
         </div>
       )}
 
-      {target.kind === 'unsorted' && ownCount > 0 && (
+      {target.kind === 'unsorted' && ownCount > 0 && library.puzzles.length > 0 && (
         <section className="rounded-lg border border-amber-300 dark:border-amber-800 p-3 text-sm flex flex-wrap items-center gap-2">
           <label htmlFor="move-all">These times aren&apos;t linked to a cube. Move all {ownCount} to</label>
           <select
@@ -443,7 +509,12 @@ export default function CubeTimerClient() {
       )}
 
       <section>
-        <h2 className="text-lg font-bold mb-3">{targetName}</h2>
+        <div className="mb-3">
+          <h2 className="text-lg font-bold">{targetName}</h2>
+          {puzzle && (
+            <p className="text-xs text-gray-500">{[puzzle.type !== puzzle.name && puzzle.type, puzzle.notes].filter(Boolean).join(' · ')}</p>
+          )}
+        </div>
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
           {stats.map(([label, v]) => (
             <Stat key={label} label={label} value={v === null ? '—' : formatTime(v)} />
@@ -510,15 +581,6 @@ export default function CubeTimerClient() {
           </ul>
         )}
       </section>
-
-      {phase === 'idle' && (
-        <LibraryEditor
-          library={library}
-          solves={allSolves}
-          onChange={updateLibrary}
-          onClearTimes={(t) => setSolves(clearSolves(t))}
-        />
-      )}
     </div>
   );
 }

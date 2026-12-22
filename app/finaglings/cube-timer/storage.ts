@@ -36,19 +36,7 @@ const LIBRARY_KEY = 'cube-timer-library-v1';
 const TARGET_KEY = 'cube-timer-target-v1';
 const EXPORT_FORMAT = 'cube-timer-export';
 
-// Fixed ids, so the starter cubes match up when moving an export between devices.
-export const DEFAULT_LIBRARY: Library = {
-  puzzles: ['2x2', '3x3', '4x4', '5x5', '6x6'].map((type) => ({ id: `cube-${type}`, name: type, type })),
-  groups: [
-    ['2x2', '4x4'],
-    ['3x3', '6x6'],
-    ['2x2', '3x3', '4x4', '6x6'],
-  ].map((types) => ({
-    id: `group-${types.join('-')}`,
-    name: types.join(' + '),
-    puzzleIds: types.map((t) => `cube-${t}`),
-  })),
-};
+export const EMPTY_LIBRARY: Library = { puzzles: [], groups: [] };
 
 function hasLocalStorage(): boolean {
   return typeof globalThis.localStorage !== 'undefined';
@@ -125,7 +113,7 @@ function writeJson(key: string, value: unknown): void {
 
 export function loadLibrary(): Library {
   const stored = readJson(LIBRARY_KEY);
-  return isValidLibrary(stored) ? stored : DEFAULT_LIBRARY;
+  return isValidLibrary(stored) ? stored : EMPTY_LIBRARY;
 }
 
 export function saveLibrary(library: Library): Library {
