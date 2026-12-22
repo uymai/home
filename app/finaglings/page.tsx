@@ -222,6 +222,13 @@ export default function FinaglingsPage() {
       icon: "/window.svg",
       color: "bg-blue-100 dark:bg-blue-950",
     },
+    {
+      title: "Pushup Hill",
+      description: "Work up to 100 pushups a day: five sets that climb and come back down, skippable timers, and a streak to protect.",
+      url: "/finaglings/pushup-hill",
+      icon: "/window.svg",
+      color: "bg-orange-100 dark:bg-orange-950",
+    },
   ];
 
   const claudeSkills = [

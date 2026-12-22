@@ -1,8 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useHydrated } from '../../hooks/useHydrated';
-import { useWakeLockSupported } from '../../hooks/useWakeLockSupported';
+import { useScreenWakeLock } from '../../hooks/useScreenWakeLock';
 import { createInitialState, reduceSessionState } from './engine';
 import { PROGRAMS } from './programs';
 import { SessionAction, SessionState } from './types';
@@ -25,81 +25,6 @@ const ALL_DAYS_FILTER = 'all';
 
 function dayFilterKey(session: Pick<SavedSession, 'programId' | 'dayId'>): string {
   return `${session.programId}|${session.dayId}`;
-}
-
-type WakeLockSentinelLike = {
-  addEventListener?: (type: 'release', listener: () => void) => void;
-  onrelease?: (() => void) | null;
-  release?: () => Promise<void>;
-};
-
-type NavigatorWithWakeLock = Navigator & {
-  wakeLock?: {
-    request: (type: 'screen') => Promise<WakeLockSentinelLike>;
-  };
-};
-
-function useScreenWakeLock() {
-  const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
-  const [stayOnEnabled, setStayOnEnabled] = useState(false);
-  const wakeLockSupported = useWakeLockSupported();
-
-  const requestWakeLock = useCallback(async () => {
-    if (!wakeLockSupported || wakeLockRef.current) return;
-    try {
-      if (document.visibilityState !== 'visible') return;
-      const sentinel = await (navigator as NavigatorWithWakeLock).wakeLock?.request('screen');
-      if (!sentinel) return;
-      wakeLockRef.current = sentinel;
-      const onRelease = () => {
-        wakeLockRef.current = null;
-      };
-      sentinel.addEventListener?.('release', onRelease);
-      sentinel.onrelease = onRelease;
-    } catch {
-      wakeLockRef.current = null;
-    }
-  }, [wakeLockSupported]);
-
-  const releaseWakeLock = async () => {
-    try {
-      await wakeLockRef.current?.release?.();
-    } catch {
-      // ignore
-    } finally {
-      wakeLockRef.current = null;
-    }
-  };
-
-  useEffect(() => {
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible' && stayOnEnabled && !wakeLockRef.current) {
-        void requestWakeLock();
-      }
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibility);
-      if (wakeLockRef.current) {
-        wakeLockRef.current
-          .release?.()
-          .catch(() => {})
-          .finally(() => {
-            wakeLockRef.current = null;
-          });
-      }
-    };
-  }, [requestWakeLock, stayOnEnabled]);
-
-  const toggleWakeLock = async () => {
-    if (!wakeLockSupported) return;
-    const next = !stayOnEnabled;
-    setStayOnEnabled(next);
-    if (next) await requestWakeLock();
-    else await releaseWakeLock();
-  };
-
-  return { stayOnEnabled, wakeLockSupported, toggleWakeLock };
 }
 
 function RowCard({ children, onClick }: { children: React.ReactNode; onClick?: () => void }) {
