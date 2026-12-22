@@ -5,7 +5,7 @@ import CubeTimerClient from './CubeTimerClient';
 
 export const metadata: Metadata = {
   title: "Cube Timer",
-  description: "A Rubik's cube timer with averages, best times, a progress chart, and export/import.",
+  description: "A Rubik's cube timer for single cubes or groups solved back to back, with averages, charts, and export/import.",
 };
 
 export default function CubeTimerPage() {

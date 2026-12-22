@@ -62,7 +62,7 @@ export default function FinaglingsPage() {
     },
     {
       title: "Cube Timer",
-      description: "Rubik's cube timer with best, average, Ao5/Ao12, a progress chart, and export/import — times shown to the hundredth, no flickering thousandths.",
+      description: "Rubik's cube timer for single cubes or whole groups back to back, with best, average, Ao5/Ao12, a progress chart, and export/import — times shown to the hundredth, no flickering thousandths.",
       url: "/finaglings/cube-timer",
       icon: "/window.svg",
       color: "bg-fuchsia-100 dark:bg-fuchsia-950",

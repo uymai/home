@@ -1,13 +1,20 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  addGroupRun,
   addSolve,
+  assignUnsorted,
   clearSolves,
   deleteSolve,
-  exportSolvesJson,
-  importSolvesJson,
+  DEFAULT_LIBRARY,
+  exportJson,
+  importJson,
+  loadLibrary,
   loadSolves,
+  resolveTarget,
+  saveLibrary,
+  type Target,
 } from './storage';
-import { averageOfLast, best, chartSeries, formatTime, mean } from './stats';
+import { averageOfLast, best, chartSeries, formatTime, mean, solvesFor, splitAverages } from './stats';
 
 beforeEach(() => {
   const store = new Map<string, string>();
@@ -65,15 +72,82 @@ describe('storage', () => {
   });
   it('round-trips export/import without duplicating', () => {
     const solves = addSolve(10000);
-    const json = exportSolvesJson(solves);
-    expect(importSolvesJson(json).added).toBe(0);
+    const json = exportJson(loadLibrary(), solves);
+    expect(importJson(json).added.solves).toBe(0);
     clearSolves();
-    const result = importSolvesJson(json);
-    expect(result.added).toBe(1);
+    const result = importJson(json);
+    expect(result.added.solves).toBe(1);
     expect(result.solves[0].ms).toBe(10000);
   });
   it('rejects bad imports', () => {
-    expect(() => importSolvesJson('nope')).toThrow('valid JSON');
-    expect(() => importSolvesJson('{"solves":[{"x":1}]}')).toThrow('cube timer export');
+    expect(() => importJson('nope')).toThrow('valid JSON');
+    expect(() => importJson('{"solves":[{"x":1}]}')).toThrow('cube timer export');
+  });
+});
+
+describe('cubes and groups', () => {
+  const two: Target = { kind: 'puzzle', id: 'cube-2x2' };
+  const pair: Target = { kind: 'group', id: 'group-2x2-4x4' };
+  const run = (a: number, b: number) =>
+    addGroupRun('group-2x2-4x4', [{ puzzleId: 'cube-2x2', ms: a }, { puzzleId: 'cube-4x4', ms: b }]);
+
+  it('keeps cube, group and unsorted times apart', () => {
+    addSolve(20000);
+    addSolve(5000, new Date(), 'cube-2x2');
+    run(6000, 60000);
+    const all = run(8000, 70000);
+    expect(solvesFor(all, two).map((s) => s.ms)).toEqual([5000]);
+    expect(solvesFor(all, two, true).map((s) => s.ms).sort()).toEqual([5000, 6000, 8000]);
+    expect(solvesFor(all, pair).map((s) => s.ms).sort()).toEqual([66000, 78000]);
+    expect(solvesFor(all, { kind: 'unsorted' }).map((s) => s.ms)).toEqual([20000]);
+    expect(splitAverages(solvesFor(all, pair), ['cube-2x2', 'cube-4x4'])).toEqual([7000, 65000]);
+    expect(clearSolves(pair)).toHaveLength(2);
+  });
+
+  it('sorts old times into a cube', () => {
+    addSolve(20000);
+    const all = addSolve(21000);
+    expect(solvesFor(assignUnsorted('cube-3x3', all[0].id), { kind: 'unsorted' })).toHaveLength(1);
+    expect(solvesFor(assignUnsorted('cube-3x3'), { kind: 'puzzle', id: 'cube-3x3' })).toHaveLength(2);
+  });
+
+  it('exports a single group with its cubes and restores it on an empty device', () => {
+    addSolve(5000, new Date(), 'cube-2x2');
+    const json = exportJson(loadLibrary(), run(6000, 60000), pair);
+    clearSolves();
+    saveLibrary({ puzzles: [], groups: [] });
+    const result = importJson(json);
+    expect(result.added).toEqual({ solves: 1, puzzles: 2, groups: 1 });
+    expect(result.solves[0].splits).toHaveLength(2);
+    expect(importJson(json).added).toEqual({ solves: 0, puzzles: 0, groups: 0 });
+  });
+
+  it('keeps a same-id group with different cubes separate, even when imported twice', () => {
+    const json = exportJson(loadLibrary(), run(6000, 60000), pair);
+    clearSolves();
+    saveLibrary({
+      ...DEFAULT_LIBRARY,
+      groups: [{ id: 'group-2x2-4x4', name: 'Changed', puzzleIds: ['cube-2x2', 'cube-5x5'] }],
+    });
+    const result = importJson(json);
+    expect(result.library.groups).toHaveLength(2);
+    expect(solvesFor(result.solves, pair)).toHaveLength(0);
+    expect(importJson(json).library.groups).toHaveLength(2);
+  });
+
+  it('imports version 1 files as unsorted times', () => {
+    const { solves } = importJson('{"version":1,"solves":[{"id":"a","ms":9000,"at":"2026-01-01T00:00:00.000Z"}]}');
+    expect(solvesFor(solves, { kind: 'unsorted' })).toHaveLength(1);
+  });
+
+  it('rejects groups that point at missing cubes, without saving anything', () => {
+    expect(() => importJson('{"solves":[],"puzzles":[],"groups":[{"id":"g","name":"g","puzzleIds":["x"]}]}')).toThrow(
+      'cube timer export',
+    );
+    expect(loadLibrary()).toEqual(DEFAULT_LIBRARY);
+  });
+
+  it('falls back to the first cube when the target is gone', () => {
+    expect(resolveTarget({ kind: 'group', id: 'gone' }, DEFAULT_LIBRARY)).toEqual(two);
   });
 });
