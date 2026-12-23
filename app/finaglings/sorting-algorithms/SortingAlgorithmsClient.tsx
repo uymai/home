@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useHydrated } from "../../hooks/useHydrated";
 import { ALGORITHMS, AlgorithmId, AlgorithmMeta, generateSteps, SortStep } from "./algorithms";
 
 // ─── Syntax highlighter (Python) ──────────────────────────────────────────────
@@ -61,11 +62,6 @@ function complexityColor(s: string): string {
   return "text-slate-300";
 }
 
-function complexityDisplay(s: string): React.ReactNode {
-  if (!s.endsWith("*")) return s;
-  return <>{s.slice(0, -1)}<sup>*</sup></>;
-}
-
 // ─── Code panel ───────────────────────────────────────────────────────────────
 
 function CodePanel({ label, code, onCopy, copied }: {
@@ -77,7 +73,7 @@ function CodePanel({ label, code, onCopy, copied }: {
   return (
     <div className="bg-slate-950 rounded-xl border border-slate-800 overflow-hidden">
       <div className="flex items-center px-4 py-2.5 border-b border-slate-800">
-        <span className="text-sm font-semibold text-slate-300">🐍 {label}</span>
+        <span className="text-sm font-semibold text-slate-300">{label}</span>
         <button
           onClick={onCopy}
           className="ml-auto text-xs text-slate-400 hover:text-slate-200 transition-colors px-2 py-1 rounded hover:bg-slate-800"
@@ -130,13 +126,20 @@ function BarChart({ step, showPivot }: { step: SortStep; showPivot: boolean }) {
 
 // ─── Legend ───────────────────────────────────────────────────────────────────
 
-function Legend({ showPivot }: { showPivot: boolean }) {
+// In these sorts a green bar can still move later, so "Sorted" alone would be misleading.
+const SORTED_LABEL: Partial<Record<AlgorithmId, string>> = {
+  insertion: "Sorted so far",
+  tim: "In a sorted chunk",
+};
+
+function Legend({ algorithm }: { algorithm: AlgorithmId }) {
+  const showPivot = algorithm === "quick";
   const items = [
     { color: "bg-slate-600", label: "Unsorted" },
     { color: "bg-yellow-400", label: "Comparing" },
     ...(showPivot ? [{ color: "bg-orange-500", label: "Pivot" }] : []),
-    { color: "bg-red-500", label: "Swapping" },
-    { color: "bg-emerald-500", label: "Sorted" },
+    { color: "bg-red-500", label: algorithm === "merge" || algorithm === "tim" ? "Moving" : "Swapping" },
+    { color: "bg-emerald-500", label: SORTED_LABEL[algorithm] ?? "Sorted" },
   ];
   return (
     <div className="flex flex-wrap gap-x-4 gap-y-1 mt-3">
@@ -159,21 +162,18 @@ function makeArray() {
 export default function SortingAlgorithmsClient() {
   const [activeTab, setActiveTab] = useState<AlgorithmId | "compare">("bubble");
   const [array, setArray] = useState<number[]>(makeArray);
-  const [steps, setSteps] = useState<SortStep[]>([]);
   const [currentStep, setCurrentStep] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState(300);
   const [copied, setCopied] = useState(false);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // Regenerate steps when algorithm or array changes
-  useEffect(() => {
-    if (activeTab === "compare") return;
-    const newSteps = generateSteps(activeTab, array);
-    setSteps(newSteps);
-    setCurrentStep(0);
-    setIsPlaying(false);
-  }, [activeTab, array]);
+  // The array is random, so the server's differs from ours: draw nothing until hydration is done.
+  const hydrated = useHydrated();
+  const steps = useMemo<SortStep[]>(
+    () => (hydrated && activeTab !== "compare" ? generateSteps(activeTab, array) : []),
+    [hydrated, activeTab, array],
+  );
 
   // Manage play/pause interval
   useEffect(() => {
@@ -199,6 +199,7 @@ export default function SortingAlgorithmsClient() {
 
   const handleShuffle = useCallback(() => {
     setIsPlaying(false);
+    setCurrentStep(0);
     setArray(makeArray());
   }, []);
 
@@ -226,6 +227,7 @@ export default function SortingAlgorithmsClient() {
 
   const handleTabChange = useCallback((tab: AlgorithmId | "compare") => {
     setActiveTab(tab);
+    setCurrentStep(0);
     setIsPlaying(false);
   }, []);
 
@@ -282,7 +284,7 @@ export default function SortingAlgorithmsClient() {
               {currentStepData && (
                 <BarChart step={currentStepData} showPivot={activeTab === "quick"} />
               )}
-              <Legend showPivot={activeTab === "quick"} />
+              <Legend algorithm={currentAlgo.id} />
 
               {/* Controls */}
               <div className="flex flex-wrap items-center gap-2 mt-4">
@@ -355,7 +357,7 @@ export default function SortingAlgorithmsClient() {
               ].map(({ label, value }) => (
                 <div key={label} className="bg-slate-800 rounded-lg p-3 text-center">
                   <div className={`font-mono font-bold text-sm ${complexityColor(value)}`}>
-                    {complexityDisplay(value)}
+                    {value}
                   </div>
                   <div className="text-xs text-slate-500 mt-1">{label}</div>
                 </div>
@@ -382,8 +384,10 @@ export default function SortingAlgorithmsClient() {
           <div className="bg-slate-900 rounded-xl border border-slate-800 p-5">
             <h3 className="font-bold text-white mb-1">📊 Side-by-Side Comparison</h3>
             <p className="text-sm text-slate-400">
-              How fast is each algorithm? These are Big O notations — they describe how the time
-              grows as the list gets bigger. Smaller is better!
+              How fast is each sort? These use Big O notation, which describes how much more work a sort
+              has to do as the list gets longer. The letter n stands for how many numbers are in the list.
+              &ldquo;Best&rdquo; is how it does on its luckiest list, and &ldquo;Worst&rdquo; is its unluckiest.
+              &ldquo;Space&rdquo; is how much extra memory it needs. Slower-growing is better!
             </p>
           </div>
 
@@ -426,16 +430,16 @@ export default function SortingAlgorithmsClient() {
                       </span>
                     </td>
                     <td className={`text-center px-3 py-3 font-mono text-xs font-semibold ${complexityColor(algo.timeComplexity.best)}`}>
-                      {complexityDisplay(algo.timeComplexity.best)}
+                      {algo.timeComplexity.best}
                     </td>
                     <td className={`text-center px-3 py-3 font-mono text-xs font-semibold ${complexityColor(algo.timeComplexity.avg)}`}>
-                      {complexityDisplay(algo.timeComplexity.avg)}
+                      {algo.timeComplexity.avg}
                     </td>
                     <td className={`text-center px-3 py-3 font-mono text-xs font-semibold ${complexityColor(algo.timeComplexity.worst)}`}>
-                      {complexityDisplay(algo.timeComplexity.worst)}
+                      {algo.timeComplexity.worst}
                     </td>
                     <td className={`text-center px-3 py-3 font-mono text-xs font-semibold ${complexityColor(algo.spaceComplexity)}`}>
-                      {complexityDisplay(algo.spaceComplexity)}
+                      {algo.spaceComplexity}
                     </td>
                     <td className="text-center px-3 py-3">
                       <span className={algo.stable ? "text-emerald-400 font-bold" : "text-red-400 font-bold"}>
@@ -451,28 +455,28 @@ export default function SortingAlgorithmsClient() {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
               <div className="text-emerald-400 font-mono font-bold mb-1">O(n)</div>
-              <div className="text-xs text-slate-400">Super fast — goes through the list once. Best possible!</div>
+              <div className="text-xs text-slate-400">Super fast: looks at each number about once. You can&apos;t sort faster than that!</div>
             </div>
             <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
               <div className="text-sky-400 font-mono font-bold mb-1">O(n log n)</div>
-              <div className="text-xs text-slate-400">Really fast — splits the problem in half each time. Great for sorting!</div>
+              <div className="text-xs text-slate-400">Really fast: keeps cutting the list in half. The best speed for most sorting jobs.</div>
             </div>
             <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
               <div className="text-red-400 font-mono font-bold mb-1">O(n²)</div>
-              <div className="text-xs text-slate-400">Slow — checks every pair. Fine for small lists, painful for big ones.</div>
+              <div className="text-xs text-slate-400">Slow: compares almost every pair of numbers. Fine for small lists, painful for big ones.</div>
             </div>
           </div>
 
           <div className="bg-slate-900 rounded-xl border border-slate-800 p-4 text-sm text-slate-400">
             <span className="font-semibold text-slate-300">What does &quot;stable&quot; mean?</span>{" "}
-            When two items have the same value, a stable sort keeps them in their original order.
-            This matters when you&apos;re sorting something like a list of students by grade — you want
-            students with the same grade to stay in alphabetical order!
+            When two items are tied, a stable sort keeps them in the same order they started in.
+            Say your class list is in ABC order, and you sort it by grade. With a stable sort, kids with
+            the same grade stay in ABC order!
           </div>
 
           <p className="text-xs text-slate-600">
-            * Bubble Sort&apos;s best case is O(n²) for the naive version. With an early-exit optimization
-            (stopping when no swaps occur in a pass), the best case improves to O(n).
+            Plain Bubble Sort is O(n²) even on its luckiest list. Bubble Sort+ stops early when a trip
+            through the list makes no swaps, so its best case is O(n).
           </p>
         </div>
       )}

@@ -1,247 +1,149 @@
 import {
   CoreKind,
   CoreModule,
-  CreditUpgradeKind,
-  FluxPurchaseKind,
+  DrawnModule,
   GameAction,
   GameMode,
   GameState,
-  GameVersion,
   ResolvedEffect,
+  RoundBonus,
+  RoundOutcome,
   RoundSnapshot,
+  SalvageChoice,
 } from './types';
 
-const START_BANKED_FLUX = 0;
-const START_BANKED_CREDITS = 0;
-const START_SLOT_CAPACITY = 4;
-const MAX_SLOT_CAPACITY = 12;
-const START_INSTABILITY_THRESHOLD = 4;
-const START_SLOT_CAPACITY_COST = 5;
-const START_INSTABILITY_COST = 5;
-const WARP_CORE_TARGET = 4;
-const LEGACY_GAME_VERSION: GameVersion = '1.0.0';
-const CURRENT_GAME_VERSION: GameVersion = '1.2.0';
-const LEGACY_AVAILABLE_MODULE_COUNT = 5;
-const CURRENT_AVAILABLE_MODULE_COUNT = 9;
+export const GAME_VERSION = '2.0.0';
+export const CHARGE_TARGET = 15;
+export const MAX_ROUNDS = 10;
+export const START_HEAT_LIMIT = 7;
+export const START_HEAT_LIMIT_COST = 6;
+export const HEAT_LIMIT_COST_STEP = 3;
+export const SCRAP_COST = 2;
+export const MIN_COLLECTION_SIZE = 5;
+export const CLEAN_SWEEP_BONUS = 1;
+const DEFAULT_SHOP_SIZE = 7;
 
-type ParsedSeed = {
-  originalSeed: string;
-  payload: string;
-  gameVersion: GameVersion;
-  availableModuleCount: number;
-  dailyDate: string | null;
-};
+const START_COLLECTION: CoreKind[] = [
+  'flux-coil',
+  'flux-coil',
+  'flux-coil',
+  'spark-plug',
+  'spark-plug',
+  'stabilizer',
+  'warp-core',
+];
 
-type CatalogConfig = {
-  startingBag: CoreKind[];
-  shopPool: FluxPurchaseKind[];
-  alwaysAvailable: FluxPurchaseKind[];
-  defaultAvailableModuleCount: number;
-};
+/** Always in the shop. The rest of the shop is drawn from SHOP_POOL per seed. */
+const SHOP_ALWAYS: CoreKind[] = ['warp-core', 'stabilizer'];
+const SHOP_POOL: CoreKind[] = [
+  'spark-plug',
+  'volatile-lens',
+  'surge-tap',
+  'harmony-core',
+  'redline-capacitor',
+  'echo-module',
+  'scanner',
+  'phase-anchor',
+  'overclock-array',
+];
 
 type DrawContext = {
-  activePile: CoreModule[];
-  ownedModules: CoreModule[];
-  roundInstability: number;
-  instabilityThreshold: number;
-  lastResolvedEffect: ResolvedEffect | null;
+  drawn: DrawnModule[];
+  heat: number;
+  heatLimit: number;
+  collection: CoreModule[];
 };
 
-const MODULE_BLUEPRINTS: Record<CoreKind, Omit<CoreModule, 'id'>> = {
-  'flux-coil': {
-    name: 'Flux Coil',
-    kind: 'flux-coil',
-    tier: 1,
-    costFlux: 3,
-    costCredits: 0,
-    genFlux: 2,
-    genCredits: 0,
-    addInstability: 1,
-  },
-  'sponsored-relay': {
-    name: 'Sponsored Relay',
-    kind: 'sponsored-relay',
-    tier: 1,
-    costFlux: 5,
-    costCredits: 0,
-    genFlux: 1,
-    genCredits: 2,
-    addInstability: 1,
-    sponsored: true,
-  },
-  stabilizer: {
-    name: 'Stabilizer',
-    kind: 'stabilizer',
-    tier: 1,
-    costFlux: 4,
-    costCredits: 0,
-    genFlux: 0,
-    genCredits: 0,
-    addInstability: -1,
-  },
-  'volatile-lens': {
-    name: 'Volatile Lens',
-    kind: 'volatile-lens',
-    tier: 2,
-    costFlux: 7,
-    costCredits: 0,
-    genFlux: 4,
-    genCredits: 0,
-    addInstability: 2,
-  },
-  'warp-core': {
-    name: 'Warp Core',
-    kind: 'warp-core',
-    tier: 3,
-    costFlux: 10,
-    costCredits: 0,
-    genFlux: 1,
-    genCredits: 0,
-    addInstability: 2,
-    isWarpCore: true,
-  },
-  'credit-spike': {
-    name: 'Credit Spike',
-    kind: 'credit-spike',
-    tier: 1,
-    costFlux: 4,
-    costCredits: 0,
-    genFlux: 0,
-    genCredits: 3,
-    addInstability: 1,
-  },
-  'phase-anchor': {
-    name: 'Phase Anchor',
-    kind: 'phase-anchor',
-    tier: 2,
-    costFlux: 6,
-    costCredits: 0,
-    genFlux: 2,
-    genCredits: 0,
-    addInstability: -2,
-  },
-  'overclock-array': {
-    name: 'Overclock Array',
-    kind: 'overclock-array',
-    tier: 2,
-    costFlux: 8,
-    costCredits: 0,
-    genFlux: 5,
-    genCredits: 1,
-    addInstability: 3,
-  },
+const BLUEPRINTS: Record<CoreKind, Omit<CoreModule, 'id'>> = {
+  'flux-coil': { name: 'Flux Coil', kind: 'flux-coil', icon: '〰', cost: 2, flux: 1, charge: 0, heat: 1 },
+  'spark-plug': { name: 'Spark Plug', kind: 'spark-plug', icon: '⚡', cost: 3, flux: 2, charge: 0, heat: 2 },
+  stabilizer: { name: 'Stabilizer', kind: 'stabilizer', icon: '❄', cost: 4, flux: 0, charge: 0, heat: -1 },
+  'volatile-lens': { name: 'Volatile Lens', kind: 'volatile-lens', icon: '◈', cost: 5, flux: 4, charge: 0, heat: 3 },
+  'warp-core': { name: 'Warp Core', kind: 'warp-core', icon: '✦', cost: 7, flux: 0, charge: 1, heat: 3 },
   'surge-tap': {
     name: 'Surge Tap',
     kind: 'surge-tap',
-    tier: 2,
-    costFlux: 5,
-    costCredits: 0,
-    genFlux: 0,
-    genCredits: 0,
-    addInstability: 1,
-    effectDescription: '+1 flux per module already installed this round | +0 credits | instability +1',
+    icon: '↯',
+    cost: 5,
+    flux: 0,
+    charge: 0,
+    heat: 1,
+    effectText: '+1 flux per module already drawn this round',
   },
   'harmony-core': {
     name: 'Harmony Core',
     kind: 'harmony-core',
-    tier: 2,
-    costFlux: 6,
-    costCredits: 0,
-    genFlux: 0,
-    genCredits: 0,
-    addInstability: 0,
-    effectDescription: '+0 flux | +2 credits per Stabilizer owned | instability +0',
+    icon: '☯',
+    cost: 5,
+    flux: 0,
+    charge: 0,
+    heat: 0,
+    effectText: '+2 flux per Stabilizer or Phase Anchor you own',
   },
   'redline-capacitor': {
     name: 'Redline Capacitor',
     kind: 'redline-capacitor',
-    tier: 2,
-    costFlux: 6,
-    costCredits: 0,
-    genFlux: 1,
-    genCredits: 0,
-    addInstability: 1,
-    effectDescription: '+5 flux if within 2 of instability threshold, else +1 flux | +0 credits | instability +1',
+    icon: '⚠',
+    cost: 6,
+    flux: 1,
+    charge: 0,
+    heat: 1,
+    effectText: '+1 flux; also +1 charge if heat is within 2 of the limit when drawn',
   },
   'echo-module': {
     name: 'Echo Module',
     kind: 'echo-module',
-    tier: 3,
-    costFlux: 8,
-    costCredits: 0,
-    genFlux: 0,
-    genCredits: 0,
-    addInstability: 1,
-    effectDescription: 'Copies the effect of the previously drawn module (+1 instability on top)',
+    icon: '♺',
+    cost: 7,
+    flux: 0,
+    charge: 0,
+    heat: 1,
+    effectText: 'Repeats the previous module (its heat +1)',
+  },
+  scanner: {
+    name: 'Scanner',
+    kind: 'scanner',
+    icon: '◎',
+    cost: 4,
+    flux: 1,
+    charge: 0,
+    heat: 0,
+    effectText: '+1 flux; reveals the next module before you draw it',
+  },
+  'phase-anchor': { name: 'Phase Anchor', kind: 'phase-anchor', icon: '⚓', cost: 7, flux: 1, charge: 0, heat: -2 },
+  'overclock-array': {
+    name: 'Overclock Array',
+    kind: 'overclock-array',
+    icon: '✸',
+    cost: 10,
+    flux: 3,
+    charge: 1,
+    heat: 4,
   },
 };
 
 const EFFECT_RESOLVERS: Partial<Record<CoreKind, (ctx: DrawContext) => ResolvedEffect>> = {
-  'surge-tap': (ctx) => ({
-    genFlux: ctx.activePile.length,
-    genCredits: 0,
-    addInstability: 1,
-    isWarpCore: false,
-  }),
+  'surge-tap': (ctx) => ({ flux: ctx.drawn.length, charge: 0, heat: 1 }),
   'harmony-core': (ctx) => ({
-    genFlux: 0,
-    genCredits: ctx.ownedModules.filter((m) => m.kind === 'stabilizer').length * 2,
-    addInstability: 0,
-    isWarpCore: false,
+    flux: ctx.collection.filter((m) => m.kind === 'stabilizer' || m.kind === 'phase-anchor').length * 2,
+    charge: 0,
+    heat: 0,
   }),
   'redline-capacitor': (ctx) => ({
-    genFlux: ctx.roundInstability >= ctx.instabilityThreshold - 2 ? 5 : 1,
-    genCredits: 0,
-    addInstability: 1,
-    isWarpCore: false,
+    flux: 1,
+    charge: ctx.heat >= ctx.heatLimit - 2 ? 1 : 0,
+    heat: 1,
   }),
-  'echo-module': (ctx) => ({
-    genFlux: ctx.lastResolvedEffect?.genFlux ?? 0,
-    genCredits: ctx.lastResolvedEffect?.genCredits ?? 0,
-    addInstability: (ctx.lastResolvedEffect?.addInstability ?? 0) + 1,
-    isWarpCore: ctx.lastResolvedEffect?.isWarpCore ?? false,
-  }),
+  'echo-module': (ctx) => {
+    const previous = ctx.drawn[ctx.drawn.length - 1]?.effect;
+    return previous
+      ? { flux: previous.flux, charge: previous.charge, heat: previous.heat + 1 }
+      : { flux: 0, charge: 0, heat: 1 };
+  },
 };
 
-const CATALOGS: Record<GameVersion, CatalogConfig> = {
-  '1.0.0': {
-    startingBag: ['flux-coil', 'flux-coil', 'sponsored-relay', 'stabilizer', 'volatile-lens'],
-    shopPool: ['flux-coil', 'sponsored-relay', 'stabilizer', 'volatile-lens', 'warp-core'],
-    alwaysAvailable: ['warp-core'],
-    defaultAvailableModuleCount: LEGACY_AVAILABLE_MODULE_COUNT,
-  },
-  '1.1.0': {
-    startingBag: ['flux-coil', 'flux-coil', 'sponsored-relay', 'stabilizer', 'volatile-lens'],
-    shopPool: [
-      'flux-coil',
-      'sponsored-relay',
-      'stabilizer',
-      'volatile-lens',
-      'warp-core',
-      'credit-spike',
-      'phase-anchor',
-      'overclock-array',
-    ],
-    alwaysAvailable: ['warp-core'],
-    defaultAvailableModuleCount: LEGACY_AVAILABLE_MODULE_COUNT,
-  },
-  '1.2.0': {
-    startingBag: ['flux-coil', 'flux-coil', 'sponsored-relay', 'stabilizer'],
-    shopPool: [
-      'flux-coil',
-      'sponsored-relay',
-      'stabilizer',
-      'volatile-lens',
-      'surge-tap',
-      'harmony-core',
-      'redline-capacitor',
-      'echo-module',
-      'warp-core',
-    ],
-    alwaysAvailable: ['warp-core'],
-    defaultAvailableModuleCount: CURRENT_AVAILABLE_MODULE_COUNT,
-  },
-};
+// ---------------------------------------------------------------------------
+// Seeds and randomness
 
 function hashSeed(seed: string): number {
   let hash = 2166136261;
@@ -250,52 +152,6 @@ function hashSeed(seed: string): number {
     hash = Math.imul(hash, 16777619);
   }
   return hash >>> 0;
-}
-
-function parseSeed(seed: string): ParsedSeed {
-  const trimmedSeed = seed.trim();
-  const versionedMatch = /^game-([0-9]+\.[0-9]+\.[0-9]+):mods-([0-9]+):(.+)$/.exec(trimmedSeed);
-
-  if (versionedMatch) {
-    const [, gameVersionValue, availableModuleCountValue, payload] = versionedMatch;
-    const gameVersion = gameVersionValue in CATALOGS ? (gameVersionValue as GameVersion) : CURRENT_GAME_VERSION;
-    const catalog = CATALOGS[gameVersion];
-    const parsedCount = Number.parseInt(availableModuleCountValue, 10);
-    const availableModuleCount = Number.isFinite(parsedCount)
-      ? Math.max(catalog.alwaysAvailable.length, Math.min(parsedCount, catalog.shopPool.length))
-      : catalog.defaultAvailableModuleCount;
-    const dailyDate = payload.startsWith('daily-') ? payload.slice('daily-'.length) : null;
-
-    return {
-      originalSeed: trimmedSeed,
-      payload,
-      gameVersion,
-      availableModuleCount,
-      dailyDate,
-    };
-  }
-
-  const priorVersionedMatch = /^v\d+:([a-z0-9-]+):(.+)$/.exec(trimmedSeed);
-  if (priorVersionedMatch) {
-    const [, , payload] = priorVersionedMatch;
-    const dailyDate = payload.startsWith('daily-') ? payload.slice('daily-'.length) : null;
-    return {
-      originalSeed: trimmedSeed,
-      payload,
-      gameVersion: LEGACY_GAME_VERSION,
-      availableModuleCount: LEGACY_AVAILABLE_MODULE_COUNT,
-      dailyDate,
-    };
-  }
-
-  const dailyDate = trimmedSeed.startsWith('daily-') ? trimmedSeed.slice('daily-'.length) : null;
-  return {
-    originalSeed: trimmedSeed,
-    payload: trimmedSeed,
-    gameVersion: LEGACY_GAME_VERSION,
-    availableModuleCount: LEGACY_AVAILABLE_MODULE_COUNT,
-    dailyDate,
-  };
 }
 
 function nextRandom(state: number): { value: number; nextState: number } {
@@ -307,408 +163,329 @@ function nextRandom(state: number): { value: number; nextState: number } {
   return { value, nextState };
 }
 
+type ParsedSeed = { seed: string; payload: string; shopSize: number; dailyDate: string | null };
+
+function parseSeed(rawSeed: string): ParsedSeed {
+  const seed = rawSeed.trim();
+  const versioned = /^game-[0-9.]+:mods-([0-9]+):(.+)$/.exec(seed);
+  const legacy = /^v\d+:[a-z0-9-]+:(.+)$/.exec(seed);
+  const payload = versioned ? versioned[2] : legacy ? legacy[1] : seed;
+  const requested = versioned ? Number.parseInt(versioned[1], 10) : DEFAULT_SHOP_SIZE;
+  const maxShop = SHOP_ALWAYS.length + SHOP_POOL.length;
+  const shopSize = Math.max(SHOP_ALWAYS.length, Math.min(Number.isFinite(requested) ? requested : DEFAULT_SHOP_SIZE, maxShop));
+  const dailyDate = payload.startsWith('daily-') ? payload.slice('daily-'.length) : null;
+  return { seed, payload, shopSize, dailyDate };
+}
+
+export function formatSeed(payload: string, options?: { shopSize?: number }): string {
+  return `game-${GAME_VERSION}:mods-${options?.shopSize ?? DEFAULT_SHOP_SIZE}:${payload}`;
+}
+
+export function generateSeed(): string {
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  return formatSeed(Array.from(bytes, (byte) => alphabet[byte % alphabet.length]).join(''));
+}
+
+export function generateDailySeed(dailyDate: string): string {
+  return formatSeed(`daily-${dailyDate}`);
+}
+
+function selectShop(seed: string, shopSize: number): CoreKind[] {
+  const pool = [...SHOP_POOL];
+  const picked: CoreKind[] = [];
+  let rng = hashSeed(`${seed}:shop`);
+  while (picked.length < shopSize - SHOP_ALWAYS.length && pool.length > 0) {
+    const roll = nextRandom(rng);
+    rng = roll.nextState;
+    picked.push(...pool.splice(Math.floor(roll.value * pool.length), 1));
+  }
+  return [...SHOP_ALWAYS, ...picked].sort((a, b) => BLUEPRINTS[a].cost - BLUEPRINTS[b].cost || a.localeCompare(b));
+}
+
+function seedModifier(seedHash: number): { heatDelta: number; flux: number; label: string } {
+  switch (seedHash % 4) {
+    case 0:
+      return { heatDelta: -1, flux: 3, label: 'Volatile reactor: heat limit −1, but you start with 3 flux.' };
+    case 1:
+      return { heatDelta: 1, flux: 0, label: 'Reinforced reactor: heat limit +1.' };
+    case 2:
+      return { heatDelta: 0, flux: 5, label: 'Salvage cache: start with 5 flux.' };
+    default:
+      return { heatDelta: 0, flux: 0, label: 'Standard reactor.' };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Module helpers
+
 function createModule(kind: CoreKind, id: number): CoreModule {
-  const blueprint = MODULE_BLUEPRINTS[kind] ?? MODULE_BLUEPRINTS['flux-coil'];
-  return {
-    id: `module-${id}`,
-    ...blueprint,
+  return { id: `module-${id}`, ...BLUEPRINTS[kind] };
+}
+
+export function getModuleTemplate(kind: CoreKind): Omit<CoreModule, 'id'> {
+  return BLUEPRINTS[kind];
+}
+
+function contextFor(state: GameState): DrawContext {
+  return { drawn: state.drawn, heat: state.roundHeat, heatLimit: state.heatLimit, collection: state.collection };
+}
+
+function resolveEffect(core: CoreModule, ctx: DrawContext): ResolvedEffect {
+  const resolver = EFFECT_RESOLVERS[core.kind];
+  return resolver ? resolver(ctx) : { flux: core.flux, charge: core.charge, heat: core.heat };
+}
+
+/** What a module would do if drawn right now. */
+export function previewEffect(state: GameState, core: CoreModule): ResolvedEffect {
+  return resolveEffect(core, contextFor(state));
+}
+
+/** True when drawing this module right now would push heat over the limit. */
+export function wouldBust(state: GameState, core: CoreModule): boolean {
+  return state.roundHeat + previewEffect(state, core).heat > state.heatLimit;
+}
+
+/** Probability (0..1) that the next draw busts the round. */
+export function bustChance(state: GameState): number {
+  if (state.roundStatus !== 'drawing') return 0;
+  if (state.peek) return wouldBust(state, state.peek) ? 1 : 0;
+  if (state.bag.length === 0) return 0;
+  return state.bag.filter((core) => wouldBust(state, core)).length / state.bag.length;
+}
+
+function shuffleIndex(length: number, rngState: number): { index: number; rngState: number } {
+  const roll = nextRandom(rngState);
+  return { index: Math.floor(roll.value * length), rngState: roll.nextState };
+}
+
+// ---------------------------------------------------------------------------
+// Round flow
+
+function roundBonuses(state: GameState, outcome: RoundOutcome): RoundBonus[] {
+  const bonuses: RoundBonus[] = [];
+  if (state.roundHeat === state.heatLimit && state.roundCharge > 0) {
+    bonuses.push({ label: 'Redline bank (charge doubled)', charge: state.roundCharge });
+  }
+  if (outcome === 'clean-sweep') bonuses.push({ label: 'Clean sweep', charge: CLEAN_SWEEP_BONUS });
+  return bonuses;
+}
+
+function finishRound(state: GameState, outcome: RoundOutcome, salvaged?: SalvageChoice): GameState {
+  const number = state.rounds + 1;
+  const bonuses = outcome === 'busted' ? [] : roundBonuses(state, outcome);
+  const bonusCharge = bonuses.reduce((sum, bonus) => sum + bonus.charge, 0);
+  const gainedFlux = outcome === 'busted' ? (salvaged === 'flux' ? state.roundFlux : 0) : state.roundFlux;
+  const gainedCharge =
+    outcome === 'busted' ? (salvaged === 'charge' ? state.roundCharge : 0) : state.roundCharge + bonusCharge;
+
+  const snapshot: RoundSnapshot = {
+    number,
+    outcome,
+    drawn: state.drawn,
+    flux: gainedFlux,
+    charge: gainedCharge,
+    heat: state.roundHeat,
+    bonuses,
+    salvaged,
   };
-}
 
-function getCatalog(gameVersion: GameVersion): CatalogConfig {
-  return CATALOGS[gameVersion] ?? CATALOGS[CURRENT_GAME_VERSION];
-}
+  const flux = state.flux + gainedFlux;
+  const charge = state.charge + gainedCharge;
+  const won = charge >= state.chargeTarget;
+  const lost = !won && number >= state.maxRounds;
 
-function startingBag(gameVersion: GameVersion): CoreModule[] {
-  const kinds = getCatalog(gameVersion).startingBag;
-  return kinds.map((kind, index) => createModule(kind, index + 1));
-}
+  const bonusText = bonuses.map((bonus) => ` ${bonus.label} +${bonus.charge}.`).join('');
+  const summary =
+    outcome === 'busted'
+      ? `Round ${number} overheated. Salvaged ${salvaged === 'flux' ? `${gainedFlux} flux` : `${gainedCharge} charge`}.`
+      : `Round ${number} ${outcome === 'clean-sweep' ? 'swept clean' : 'banked'}: +${gainedFlux} flux, +${gainedCharge} charge.${bonusText}`;
 
-function randomIndex(max: number, rngState: number): { index: number; nextState: number } {
-  const random = nextRandom(rngState);
-  return {
-    index: Math.floor(random.value * max),
-    nextState: random.nextState,
-  };
-}
+  const log = [...state.log, summary];
+  if (won) log.push(`Jump drive charged (${charge}/${state.chargeTarget}). Warp in round ${number}!`);
+  if (lost) log.push(`Out of time. The drive reached ${charge}/${state.chargeTarget} charge.`);
 
-function selectAvailableModules(gameVersion: GameVersion, availableModuleCount: number, seed: string): FluxPurchaseKind[] {
-  const catalog = getCatalog(gameVersion);
-  const alwaysAvailable = [...catalog.alwaysAvailable];
-  const optionalPool = catalog.shopPool.filter((kind) => !alwaysAvailable.includes(kind));
-  const targetOptionalCount = Math.max(0, Math.min(availableModuleCount - alwaysAvailable.length, optionalPool.length));
-  const pool = [...optionalPool];
-  const selected: FluxPurchaseKind[] = [];
-  let rngState = hashSeed(`${seed}:available-modules`);
-
-  while (selected.length < targetOptionalCount && pool.length > 0) {
-    const next = randomIndex(pool.length, rngState);
-    rngState = next.nextState;
-    const [picked] = pool.splice(next.index, 1);
-    selected.push(picked);
-  }
-
-  return [...alwaysAvailable, ...selected].sort((left, right) => {
-    const leftModule = MODULE_BLUEPRINTS[left];
-    const rightModule = MODULE_BLUEPRINTS[right];
-    return leftModule.tier - rightModule.tier || leftModule.name.localeCompare(rightModule.name);
-  });
-}
-
-function reshuffle(discard: CoreModule[], rngState: number): { bag: CoreModule[]; rngState: number } {
-  const bag = [...discard];
-  let nextState = rngState;
-  for (let i = bag.length - 1; i > 0; i -= 1) {
-    const random = nextRandom(nextState);
-    nextState = random.nextState;
-    const j = Math.floor(random.value * (i + 1));
-    [bag[i], bag[j]] = [bag[j], bag[i]];
-  }
-  return { bag, rngState: nextState };
-}
-
-function drawModuleFromBag(bag: CoreModule[], rngState: number): { drawnModule: CoreModule; bag: CoreModule[]; rngState: number } {
-  const random = nextRandom(rngState);
-  const index = Math.floor(random.value * bag.length);
-  const drawnModule = bag[index];
-  const nextBag = [...bag.slice(0, index), ...bag.slice(index + 1)];
-  return { drawnModule, bag: nextBag, rngState: random.nextState };
-}
-
-function resolveModuleEffect(drawnModule: CoreModule, ctx: DrawContext): ResolvedEffect {
-  const resolver = EFFECT_RESOLVERS[drawnModule.kind];
-  if (resolver) {
-    return resolver(ctx);
-  }
-  return {
-    genFlux: drawnModule.genFlux,
-    genCredits: drawnModule.genCredits,
-    addInstability: drawnModule.addInstability,
-    isWarpCore: drawnModule.isWarpCore ?? false,
-  };
-}
-
-function applyRoundWinCheck(state: GameState, roundWarpCores: number, roundNumber: number): GameState {
-  if (roundWarpCores < state.warpCoreTarget) {
-    return state;
-  }
   return {
     ...state,
-    status: 'won',
-    score: roundNumber,
-    log: [...state.log, `Warp protocol complete. Won in round ${roundNumber} by drawing ${roundWarpCores} warp cores without busting.`],
-  };
-}
-
-function bankRound(state: GameState, bankReason: 'manual' | 'auto-capacity'): GameState {
-  const nextRoundNumber = state.rounds + 1;
-  const discarded = [...state.activePile];
-  const roundResult: RoundSnapshot = {
-    number: nextRoundNumber,
-    status: 'stopped',
-    bankReason,
-    drawn: discarded,
-    roundWarpCores: state.roundWarpCores,
-    roundFlux: state.roundFlux,
-    roundCredits: state.roundCredits,
-    roundInstability: state.roundInstability,
-  };
-
-  const bankedState: GameState = {
-    ...state,
-    rounds: nextRoundNumber,
-    roundStatus: 'stopped',
-    bankedFlux: state.bankedFlux + state.roundFlux,
-    bankedCredits: state.bankedCredits + state.roundCredits,
-    discard: [...state.discard, ...discarded],
-    activePile: [],
-    lastDiscarded: discarded,
-    lastRound: roundResult,
-    lastResolvedEffect: null,
-    roundWarpCores: 0,
+    status: won ? 'won' : lost ? 'lost' : 'playing',
+    roundStatus: 'shop',
+    rounds: number,
+    flux,
+    charge,
+    bag: [],
+    drawn: [],
+    peek: null,
     roundFlux: 0,
-    roundCredits: 0,
-    roundInstability: 0,
-    log: [
-      ...state.log,
-      bankReason === 'auto-capacity'
-        ? `Round ${nextRoundNumber} auto-banked on slot capacity: +${state.roundFlux} flux, +${state.roundCredits} credits.`
-        : `Banked round ${nextRoundNumber}: +${state.roundFlux} flux, +${state.roundCredits} credits.`,
-    ],
-  };
-
-  return applyRoundWinCheck(bankedState, state.roundWarpCores, nextRoundNumber);
-}
-
-function bustRound(state: GameState, extraLog: string, volatilityExceeded: boolean): GameState {
-  const nextRoundNumber = state.rounds + 1;
-  const discarded = [...state.activePile];
-  const roundResult: RoundSnapshot = {
-    number: nextRoundNumber,
-    status: 'busted',
-    drawn: discarded,
-    roundWarpCores: state.roundWarpCores,
-    roundFlux: state.roundFlux,
-    roundCredits: state.roundCredits,
-    roundInstability: state.roundInstability,
-  };
-  return {
-    ...state,
-    rounds: nextRoundNumber,
-    roundStatus: 'busted',
-    volatilityExceededCount: state.volatilityExceededCount + (volatilityExceeded ? 1 : 0),
-    discard: [...state.discard, ...discarded],
-    activePile: [],
-    lastDiscarded: discarded,
-    lastRound: roundResult,
-    lastResolvedEffect: null,
-    roundWarpCores: 0,
-    roundFlux: 0,
-    roundCredits: 0,
-    roundInstability: 0,
-    log: [...state.log, extraLog, `Round ${nextRoundNumber} busted. Unbanked rewards were lost.`],
+    roundCharge: 0,
+    roundHeat: 0,
+    history: [...state.history, snapshot],
+    log,
   };
 }
 
 function drawModule(state: GameState): GameState {
-  if (state.status !== 'playing' || state.roundStatus !== 'drawing') {
+  if (state.status !== 'playing' || state.roundStatus !== 'drawing' || state.bag.length === 0) {
     return state;
   }
 
-  let bag = [...state.bag];
-  let discard = [...state.discard];
   let rngState = state.rngState;
-  const log = [...state.log];
+  let index: number;
+  if (state.peek) {
+    index = state.bag.findIndex((core) => core.id === state.peek?.id);
+  } else {
+    const roll = shuffleIndex(state.bag.length, rngState);
+    index = roll.index;
+    rngState = roll.rngState;
+  }
+  const core = state.bag[index];
+  const bag = [...state.bag.slice(0, index), ...state.bag.slice(index + 1)];
+  const effect = resolveEffect(core, contextFor(state));
 
-  if (bag.length === 0 && discard.length > 0) {
-    const shuffled = reshuffle(discard, rngState);
-    bag = shuffled.bag;
-    discard = [];
-    rngState = shuffled.rngState;
-    log.push('Reshuffled discard into bag.');
+  let peek: CoreModule | null = null;
+  if (core.kind === 'scanner' && bag.length > 0) {
+    const roll = shuffleIndex(bag.length, rngState);
+    rngState = roll.rngState;
+    peek = bag[roll.index];
   }
 
-  if (bag.length === 0) {
+  const next: GameState = {
+    ...state,
+    bag,
+    peek,
+    rngState,
+    drawn: [...state.drawn, { module: core, effect }],
+    roundFlux: state.roundFlux + effect.flux,
+    roundCharge: state.roundCharge + effect.charge,
+    roundHeat: state.roundHeat + effect.heat,
+    log: [...state.log, `Drew ${core.name}.${peek ? ` Scanner shows ${peek.name} is next.` : ''}`],
+  };
+
+  if (next.roundHeat > next.heatLimit) {
     return {
-      ...state,
-      log: [...log, 'No modules available to draw.'],
+      ...next,
+      roundStatus: 'salvage',
+      log: [...next.log, `Overheat! ${next.roundHeat}/${next.heatLimit}. Choose what to salvage.`],
     };
   }
-
-  const draw = drawModuleFromBag(bag, rngState);
-  const activePile = [...state.activePile, draw.drawnModule];
-  const ownedModules = [...draw.bag, ...discard, ...activePile];
-
-  const ctx: DrawContext = {
-    activePile: state.activePile,
-    ownedModules,
-    roundInstability: state.roundInstability,
-    instabilityThreshold: state.instabilityThreshold,
-    lastResolvedEffect: state.lastResolvedEffect,
-  };
-
-  const effect = resolveModuleEffect(draw.drawnModule, ctx);
-
-  const roundWarpCores = state.roundWarpCores + (effect.isWarpCore ? 1 : 0);
-  const roundFlux = state.roundFlux + effect.genFlux;
-  const roundCredits = state.roundCredits + effect.genCredits;
-  const roundInstability = state.roundInstability + effect.addInstability;
-  const nextLog = [...log, `Drew ${draw.drawnModule.name}. Unbanked: ${roundFlux} flux, ${roundCredits} credits. Instability ${roundInstability}/${state.instabilityThreshold}.`];
-
-  if (roundWarpCores === state.warpCoreTarget) {
-    nextLog.push(`Round target reached: ${roundWarpCores} warp cores drawn this round. Bank or auto-bank this round without busting to win.`);
+  if (bag.length === 0) {
+    return finishRound(next, 'clean-sweep');
   }
-
-  const nextState: GameState = {
-    ...state,
-    bag: draw.bag,
-    discard,
-    rngState: draw.rngState,
-    activePile,
-    roundWarpCores,
-    roundFlux,
-    roundCredits,
-    roundInstability,
-    lastResolvedEffect: effect,
-    log: nextLog,
-  };
-
-  if (nextState.roundInstability >= nextState.instabilityThreshold) {
-    return bustRound(nextState, 'Instability threshold exceeded.', true);
-  }
-  if (nextState.activePile.length === nextState.slotCapacity) {
-    return bankRound(nextState, 'auto-capacity');
-  }
-
-  return nextState;
+  return next;
 }
 
 function stopAndBank(state: GameState): GameState {
-  if (state.status !== 'playing' || state.roundStatus !== 'drawing') {
+  if (state.status !== 'playing' || state.roundStatus !== 'drawing' || state.drawn.length === 0) {
     return state;
   }
-  return bankRound(state, 'manual');
+  return finishRound(state, 'banked');
 }
 
-function buyModule(state: GameState, kind: FluxPurchaseKind): GameState {
-  if (state.status !== 'playing' || state.roundStatus === 'drawing') {
+function salvage(state: GameState, choice: SalvageChoice): GameState {
+  if (state.status !== 'playing' || state.roundStatus !== 'salvage') {
     return state;
   }
-  if (!state.availableModuleKinds.includes(kind)) {
-    return {
-      ...state,
-      log: [...state.log, `${MODULE_BLUEPRINTS[kind].name} is not available in this run.`],
-    };
-  }
-  const prototype = createModule(kind, state.nextModuleId);
-  if (state.bankedFlux < prototype.costFlux || state.bankedCredits < prototype.costCredits) {
-    return {
-      ...state,
-      log: [...state.log, `Not enough resources for ${prototype.name}.`],
-    };
-  }
+  return finishRound(state, 'busted', choice);
+}
 
-  const purchasedModule = createModule(kind, state.nextModuleId);
-  const nextState: GameState = {
+function canShop(state: GameState): boolean {
+  return state.status === 'playing' && state.roundStatus === 'shop';
+}
+
+function buyModule(state: GameState, kind: CoreKind): GameState {
+  if (!canShop(state) || !state.shopKinds.includes(kind)) return state;
+  const core = createModule(kind, state.nextModuleId);
+  if (state.flux < core.cost) {
+    return { ...state, log: [...state.log, `Not enough flux for ${core.name}.`] };
+  }
+  return {
     ...state,
-    bankedFlux: state.bankedFlux - purchasedModule.costFlux,
-    bankedCredits: state.bankedCredits - purchasedModule.costCredits,
-    bag: [...state.bag, purchasedModule],
+    flux: state.flux - core.cost,
+    collection: [...state.collection, core],
     nextModuleId: state.nextModuleId + 1,
-    log: [...state.log, `Purchased ${purchasedModule.name} for ${purchasedModule.costFlux} flux and ${purchasedModule.costCredits} credits.`],
+    log: [...state.log, `Bought ${core.name} for ${core.cost} flux.`],
   };
-  return nextState;
 }
 
-function buyUpgrade(state: GameState, kind: CreditUpgradeKind): GameState {
-  if (state.status !== 'playing' || state.roundStatus === 'drawing') {
-    return state;
-  }
-  if (kind === 'slot-capacity') {
-    if (state.slotCapacity >= MAX_SLOT_CAPACITY) {
-      return { ...state, log: [...state.log, `Slot capacity is already at maximum (${MAX_SLOT_CAPACITY}).`] };
-    }
-    if (state.bankedCredits < state.nextSlotCapacityCost) {
-      return { ...state, log: [...state.log, `Not enough credits for slot capacity upgrade (cost ${state.nextSlotCapacityCost}).`] };
-    }
-    return {
-      ...state,
-      bankedCredits: state.bankedCredits - state.nextSlotCapacityCost,
-      slotCapacity: state.slotCapacity + 1,
-      nextSlotCapacityCost: state.nextSlotCapacityCost + 1,
-      log: [...state.log, `Upgraded slot capacity to ${state.slotCapacity + 1}.`],
-    };
-  }
-  if (kind === 'instability-threshold') {
-    if (state.bankedCredits < state.nextInstabilityCost) {
-      return { ...state, log: [...state.log, `Not enough credits for instability tolerance upgrade (cost ${state.nextInstabilityCost}).`] };
-    }
-    return {
-      ...state,
-      bankedCredits: state.bankedCredits - state.nextInstabilityCost,
-      instabilityThreshold: state.instabilityThreshold + 1,
-      nextInstabilityCost: state.nextInstabilityCost + 1,
-      log: [...state.log, `Upgraded instability threshold to ${state.instabilityThreshold + 1}.`],
-    };
-  }
+function scrapModule(state: GameState, id: string): GameState {
+  if (!canShop(state)) return state;
+  const core = state.collection.find((m) => m.id === id);
+  if (!core || state.collection.length <= MIN_COLLECTION_SIZE || state.flux < state.scrapCost) return state;
+  return {
+    ...state,
+    flux: state.flux - state.scrapCost,
+    collection: state.collection.filter((m) => m.id !== id),
+    log: [...state.log, `Scrapped ${core.name}.`],
+  };
+}
 
-  return state;
+function buyHeatLimit(state: GameState): GameState {
+  if (!canShop(state) || state.flux < state.nextHeatLimitCost) return state;
+  return {
+    ...state,
+    flux: state.flux - state.nextHeatLimitCost,
+    heatLimit: state.heatLimit + 1,
+    nextHeatLimitCost: state.nextHeatLimitCost + HEAT_LIMIT_COST_STEP,
+    log: [...state.log, `Reinforced the reactor: heat limit ${state.heatLimit + 1}.`],
+  };
+}
+
+function startRound(state: GameState): GameState {
+  return {
+    ...state,
+    roundStatus: 'drawing',
+    bag: [...state.collection],
+    drawn: [],
+    peek: null,
+    roundFlux: 0,
+    roundCharge: 0,
+    roundHeat: 0,
+  };
 }
 
 function startNextRound(state: GameState): GameState {
-  if (state.status !== 'playing' || state.roundStatus === 'drawing') {
-    return state;
-  }
-
-  const recycled = state.discard;
-  return {
-    ...state,
-    bag: [...state.bag, ...recycled],
-    discard: [],
-    lastResolvedEffect: null,
-    roundStatus: 'drawing',
-    log: [...state.log, `Starting round ${state.rounds + 1}. Recycled ${recycled.length} modules back into bag.`],
-  };
-}
-
-function seedInstabilityModifier(seedHash: number): { delta: number; label: string } {
-  const mod = seedHash % 3;
-  if (mod === 0) {
-    return { delta: -1, label: 'Seed modifier: volatile reactor (-1 instability threshold).' };
-  }
-  if (mod === 1) {
-    return { delta: 0, label: 'Seed modifier: neutral reactor (no instability modifier).' };
-  }
-  return { delta: 1, label: 'Seed modifier: reinforced reactor (+1 instability threshold).' };
-}
-
-function dailySeedFromDate(dailyDate: string, options?: { gameVersion?: GameVersion; availableModuleCount?: number }): string {
-  return formatSeed(`daily-${dailyDate}`, options);
-}
-
-export function formatSeed(payload: string, options?: { gameVersion?: GameVersion; availableModuleCount?: number }): string {
-  const gameVersion = options?.gameVersion ?? CURRENT_GAME_VERSION;
-  const catalog = getCatalog(gameVersion);
-  const availableModuleCount = Math.max(
-    catalog.alwaysAvailable.length,
-    Math.min(options?.availableModuleCount ?? catalog.defaultAvailableModuleCount, catalog.shopPool.length),
-  );
-  return `game-${gameVersion}:mods-${availableModuleCount}:${payload}`;
+  if (!canShop(state)) return state;
+  const next = startRound(state);
+  return { ...next, log: [...next.log, `Round ${state.rounds + 1} of ${state.maxRounds}.`] };
 }
 
 export function createInitialState(seed: string, options?: { mode?: GameMode; dailyDate?: string | null }): GameState {
-  const parsedSeed = parseSeed(seed);
-  const bag = startingBag(parsedSeed.gameVersion);
-  const availableModuleKinds = selectAvailableModules(
-    parsedSeed.gameVersion,
-    parsedSeed.availableModuleCount,
-    parsedSeed.originalSeed,
-  );
-  const seedHash = hashSeed(parsedSeed.originalSeed);
-  const modifier = seedInstabilityModifier(seedHash);
-  const instabilityThreshold = Math.max(2, START_INSTABILITY_THRESHOLD + modifier.delta);
+  const parsed = parseSeed(seed);
+  const seedHash = hashSeed(parsed.seed);
+  const modifier = seedModifier(seedHash);
+  const collection = START_COLLECTION.map((kind, index) => createModule(kind, index + 1));
   const mode = options?.mode ?? 'random';
-  const dailyDate = mode === 'daily' ? options?.dailyDate ?? parsedSeed.dailyDate : null;
 
-  return {
+  const base: GameState = {
     mode,
-    seed: parsedSeed.originalSeed,
-    gameVersion: parsedSeed.gameVersion,
-    availableModuleCount: parsedSeed.availableModuleCount,
-    availableModuleKinds,
-    dailyDate,
-    status: 'playing',
-    rounds: 0,
-    score: null,
-    roundStatus: 'drawing',
-    volatilityExceededCount: 0,
-    bankedFlux: START_BANKED_FLUX,
-    bankedCredits: START_BANKED_CREDITS,
-    roundWarpCores: 0,
-    roundFlux: 0,
-    roundCredits: 0,
-    roundInstability: 0,
-    slotCapacity: START_SLOT_CAPACITY,
-    instabilityThreshold,
-    nextSlotCapacityCost: START_SLOT_CAPACITY_COST,
-    nextInstabilityCost: START_INSTABILITY_COST,
-    warpCoreTarget: WARP_CORE_TARGET,
-    bag,
-    discard: [],
-    activePile: [],
-    lastDiscarded: [],
-    lastResolvedEffect: null,
-    rngState: seedHash,
-    nextModuleId: bag.length + 1,
-    lastRound: null,
+    seed: parsed.seed,
+    dailyDate: mode === 'daily' ? options?.dailyDate ?? parsed.dailyDate : null,
+    shopKinds: selectShop(parsed.seed, parsed.shopSize),
     seedModifier: modifier.label,
-    log: [
-      `Run initialized with seed "${parsedSeed.originalSeed}".`,
-      `Game version ${parsedSeed.gameVersion} with ${parsedSeed.availableModuleCount} available modules.`,
-      `Run modules: ${availableModuleKinds.map((kind) => MODULE_BLUEPRINTS[kind].name).join(', ')}.`,
-      modifier.label,
-    ],
+    status: 'playing',
+    roundStatus: 'shop',
+    rounds: 0,
+    maxRounds: MAX_ROUNDS,
+    flux: modifier.flux,
+    charge: 0,
+    chargeTarget: CHARGE_TARGET,
+    heatLimit: START_HEAT_LIMIT + modifier.heatDelta,
+    nextHeatLimitCost: START_HEAT_LIMIT_COST,
+    scrapCost: SCRAP_COST,
+    collection,
+    bag: [],
+    drawn: [],
+    peek: null,
+    roundFlux: 0,
+    roundCharge: 0,
+    roundHeat: 0,
+    history: [],
+    rngState: seedHash,
+    nextModuleId: collection.length + 1,
+    log: [`New run: ${parsed.seed}`, modifier.label, `Round 1 of ${MAX_ROUNDS}.`],
   };
+
+  return startRound(base);
 }
 
 export function reduceGameState(state: GameState, action: GameAction): GameState {
@@ -717,10 +494,14 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
       return drawModule(state);
     case 'stop-and-bank':
       return stopAndBank(state);
+    case 'salvage':
+      return salvage(state, action.choice);
     case 'buy-module':
       return buyModule(state, action.kind);
-    case 'buy-upgrade':
-      return buyUpgrade(state, action.kind);
+    case 'scrap-module':
+      return scrapModule(state, action.id);
+    case 'buy-heat-limit':
+      return buyHeatLimit(state);
     case 'start-next-round':
       return startNextRound(state);
     case 'new-run':
@@ -728,23 +509,4 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
     default:
       return state;
   }
-}
-
-export function generateSeed(): string {
-  const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
-  const seedChars: string[] = [];
-  const bytes = new Uint8Array(8);
-  crypto.getRandomValues(bytes);
-  for (let i = 0; i < bytes.length; i += 1) {
-    seedChars.push(alphabet[bytes[i] % alphabet.length]);
-  }
-  return formatSeed(seedChars.join(''));
-}
-
-export function generateDailySeed(dailyDate: string, options?: { gameVersion?: GameVersion; availableModuleCount?: number }): string {
-  return dailySeedFromDate(dailyDate, options);
-}
-
-export function getModuleTemplate(kind: CoreKind): Omit<CoreModule, 'id'> {
-  return MODULE_BLUEPRINTS[kind];
 }

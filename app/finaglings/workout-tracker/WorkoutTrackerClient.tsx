@@ -1,6 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useHydrated } from '../../hooks/useHydrated';
+import { useScreenWakeLock } from '../../hooks/useScreenWakeLock';
 import { createInitialState, reduceSessionState } from './engine';
 import { PROGRAMS } from './programs';
 import { SessionAction, SessionState } from './types';
@@ -23,88 +25,6 @@ const ALL_DAYS_FILTER = 'all';
 
 function dayFilterKey(session: Pick<SavedSession, 'programId' | 'dayId'>): string {
   return `${session.programId}|${session.dayId}`;
-}
-
-type WakeLockSentinelLike = {
-  addEventListener?: (type: 'release', listener: () => void) => void;
-  onrelease?: (() => void) | null;
-  release?: () => Promise<void>;
-};
-
-type NavigatorWithWakeLock = Navigator & {
-  wakeLock?: {
-    request: (type: 'screen') => Promise<WakeLockSentinelLike>;
-  };
-};
-
-function useScreenWakeLock() {
-  const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
-  const [stayOnEnabled, setStayOnEnabled] = useState(false);
-  const [wakeLockSupported, setWakeLockSupported] = useState(false);
-
-  const requestWakeLock = useCallback(async () => {
-    if (!wakeLockSupported || wakeLockRef.current) return;
-    try {
-      if (document.visibilityState !== 'visible') return;
-      const sentinel = await (navigator as NavigatorWithWakeLock).wakeLock?.request('screen');
-      if (!sentinel) return;
-      wakeLockRef.current = sentinel;
-      const onRelease = () => {
-        wakeLockRef.current = null;
-      };
-      sentinel.addEventListener?.('release', onRelease);
-      sentinel.onrelease = onRelease;
-    } catch {
-      wakeLockRef.current = null;
-    }
-  }, [wakeLockSupported]);
-
-  const releaseWakeLock = async () => {
-    try {
-      await wakeLockRef.current?.release?.();
-    } catch {
-      // ignore
-    } finally {
-      wakeLockRef.current = null;
-    }
-  };
-
-  useEffect(() => {
-    if (typeof navigator !== 'undefined') {
-      try {
-        setWakeLockSupported(Boolean((navigator as NavigatorWithWakeLock).wakeLock?.request));
-      } catch {
-        setWakeLockSupported(false);
-      }
-    }
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible' && stayOnEnabled && !wakeLockRef.current) {
-        void requestWakeLock();
-      }
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibility);
-      if (wakeLockRef.current) {
-        wakeLockRef.current
-          .release?.()
-          .catch(() => {})
-          .finally(() => {
-            wakeLockRef.current = null;
-          });
-      }
-    };
-  }, [requestWakeLock, stayOnEnabled]);
-
-  const toggleWakeLock = async () => {
-    if (!wakeLockSupported) return;
-    const next = !stayOnEnabled;
-    setStayOnEnabled(next);
-    if (next) await requestWakeLock();
-    else await releaseWakeLock();
-  };
-
-  return { stayOnEnabled, wakeLockSupported, toggleWakeLock };
 }
 
 function RowCard({ children, onClick }: { children: React.ReactNode; onClick?: () => void }) {
@@ -131,11 +51,19 @@ function Stat({ label, value }: { label: string; value: string | number }) {
   );
 }
 
+/**
+ * Renders a fresh session on the server and while hydrating, then remounts (via `key`) to resume
+ * any in-progress session from localStorage without a hydration mismatch.
+ */
 export default function WorkoutTrackerClient() {
-  // Start from a fresh session on both server and first client render (matches SSR output),
-  // then resume any in-progress session in an effect below — see NightlightClient.tsx for the
-  // same read-localStorage-after-mount pattern, avoiding a hydration mismatch.
-  const [state, setState] = useState<SessionState>(createInitialState);
+  const hydrated = useHydrated();
+  return <WorkoutTracker key={String(hydrated)} resume={hydrated} />;
+}
+
+function WorkoutTracker({ resume }: { resume: boolean }) {
+  const [state, setState] = useState<SessionState>(
+    () => (resume ? loadInProgressSession() : null) ?? createInitialState(),
+  );
   const [view, setView] = useState<'session' | 'history'>('session');
   const [history, setHistory] = useState<SavedSession[]>([]);
   const [historyText, setHistoryText] = useState('');
@@ -148,23 +76,8 @@ export default function WorkoutTrackerClient() {
   };
 
   useEffect(() => {
-    const resumed = loadInProgressSession();
-    if (resumed) setState(resumed);
-  }, []);
-
-  useEffect(() => {
     if (state.phase === 'block') saveInProgressSession(state);
   }, [state]);
-
-  const refreshHistory = useCallback(() => {
-    const next = loadHistory();
-    setHistory(next);
-    setHistoryText(exportHistoryJson(next));
-  }, []);
-
-  useEffect(() => {
-    refreshHistory();
-  }, [refreshHistory]);
 
   const program = useMemo(() => PROGRAMS.find((p) => p.id === state.programId) ?? null, [state.programId]);
   const day = useMemo(() => program?.days.find((d) => d.id === state.dayId) ?? null, [program, state.dayId]);
@@ -174,13 +87,14 @@ export default function WorkoutTrackerClient() {
       const saved = buildSavedSession(state, program.name, day.label);
       saveSession(saved);
       clearInProgressSession();
-      refreshHistory();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.phase]);
 
   function openHistory() {
-    refreshHistory();
+    const next = loadHistory();
+    setHistory(next);
+    setHistoryText(exportHistoryJson(next));
     setHistoryError(null);
     setDayFilter(ALL_DAYS_FILTER);
     setView('history');

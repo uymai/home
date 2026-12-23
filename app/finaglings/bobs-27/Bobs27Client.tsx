@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useWakeLockSupported } from '../../hooks/useWakeLockSupported';
 
 type WakeLockSentinelLike = {
   addEventListener?: (type: 'release', listener: () => void) => void;
@@ -39,7 +40,7 @@ export default function Bobs27Client() {
 
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
   const [stayOnEnabled, setStayOnEnabled] = useState(false);
-  const [wakeLockSupported, setWakeLockSupported] = useState(false);
+  const wakeLockSupported = useWakeLockSupported();
 
   const requestWakeLock = useCallback(async () => {
     if (!wakeLockSupported || wakeLockRef.current) return;
@@ -67,14 +68,6 @@ export default function Bobs27Client() {
   };
 
   useEffect(() => {
-    if (typeof navigator !== 'undefined') {
-      try {
-        const supported = Boolean((navigator as NavigatorWithWakeLock).wakeLock?.request);
-        setWakeLockSupported(supported);
-      } catch {
-        setWakeLockSupported(false);
-      }
-    }
     const onVisibility = () => {
       if (document.visibilityState === 'visible' && stayOnEnabled && !wakeLockRef.current) {
         void requestWakeLock();

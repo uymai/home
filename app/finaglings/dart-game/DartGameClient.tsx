@@ -23,7 +23,9 @@ type DartHit = { x: number; y: number; score: number; label: string };
 type Pos = { x: number; y: number };
 
 function polarToXY(cx: number, cy: number, r: number, angle: number) {
-  return { x: cx + r * Math.sin(angle), y: cy - r * Math.cos(angle) };
+  // Rounded because server and browser can differ in the last digit, which breaks hydration.
+  const round = (v: number) => Math.round(v * 1000) / 1000;
+  return { x: round(cx + r * Math.sin(angle)), y: round(cy - r * Math.cos(angle)) };
 }
 
 function arcPath(cx: number, cy: number, r1: number, r2: number, a1: number, a2: number): string {
@@ -78,18 +80,16 @@ function zoomedCoords(clientX: number, clientY: number, rect: DOMRect, origin: P
 
 export default function DartGameClient() {
   const [darts, setDarts] = useState<DartHit[]>([]);
-  // zoomOrigin is stored in a ref so pointer-move always reads the latest
-  // value without waiting for a re-render. aimPos is state so the crosshair
-  // and live label re-render as the finger drags.
-  const zoomOrigin = useRef<Pos | null>(null);
+  // zoomOrigin is where the press started and stays put; aimPos follows the finger.
+  const [zoomOrigin, setZoomOrigin] = useState<Pos | null>(null);
   const [aimPos, setAimPos] = useState<Pos | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
 
   const isZoomed = aimPos !== null;
   const liveHit = isZoomed ? scoreClick(aimPos.x, aimPos.y) : null;
 
-  const viewBox = isZoomed && zoomOrigin.current
-    ? `${zoomOrigin.current.x - ZOOM_RADIUS} ${zoomOrigin.current.y - ZOOM_RADIUS} ${ZOOM_RADIUS * 2} ${ZOOM_RADIUS * 2}`
+  const viewBox = isZoomed && zoomOrigin
+    ? `${zoomOrigin.x - ZOOM_RADIUS} ${zoomOrigin.y - ZOOM_RADIUS} ${ZOOM_RADIUS * 2} ${ZOOM_RADIUS * 2}`
     : '0 0 380 380';
 
   function handlePointerDown(e: React.PointerEvent<SVGSVGElement>) {
@@ -97,25 +97,25 @@ export default function DartGameClient() {
     e.currentTarget.setPointerCapture(e.pointerId);
     const rect = e.currentTarget.getBoundingClientRect();
     const pos = fullBoardCoords(e.clientX, e.clientY, rect);
-    zoomOrigin.current = pos;
+    setZoomOrigin(pos);
     setAimPos(pos);
   }
 
   function handlePointerMove(e: React.PointerEvent<SVGSVGElement>) {
-    if (!zoomOrigin.current) return;
+    if (!zoomOrigin) return;
     const rect = svgRef.current!.getBoundingClientRect();
-    setAimPos(zoomedCoords(e.clientX, e.clientY, rect, zoomOrigin.current));
+    setAimPos(zoomedCoords(e.clientX, e.clientY, rect, zoomOrigin));
   }
 
   function handlePointerUp() {
-    if (!zoomOrigin.current || !aimPos) return;
+    if (!zoomOrigin || !aimPos) return;
     setDarts(prev => [...prev, scoreClick(aimPos.x, aimPos.y)]);
-    zoomOrigin.current = null;
+    setZoomOrigin(null);
     setAimPos(null);
   }
 
   function handlePointerCancel() {
-    zoomOrigin.current = null;
+    setZoomOrigin(null);
     setAimPos(null);
   }
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback } from 'react';
 import Header from '../components/Header';
 import Footer from '../components/Footer';
 
@@ -165,10 +165,6 @@ export default function StevesGameClient() {
   const [simResults, setSimResults] = useState<SimResult[] | null>(null);
   const [showSimDetail, setShowSimDetail] = useState(false);
   const [stepSim, setStepSim] = useState<StepSimState | null>(null);
-
-  useEffect(() => {
-    setStepSim(null);
-  }, [simStrategy, simRuns]);
 
   const currentEarnings = 6 - (guesses.length + (gameStatus === 'won' ? 1 : 0));
 
@@ -494,7 +490,7 @@ export default function StevesGameClient() {
           </div>
 
           <p className="text-xs text-gray-400 dark:text-gray-600">
-            Scoring: 1st guess = $5 &bull; each additional guess −$1 &bull; 6+ guesses means you owe Steve
+            Scoring: 1st guess = $5 &bull; each additional guess −$1 &bull; 6 guesses breaks even &bull; 7 or more and you owe Steve
           </p>
         </div>
       )}
@@ -513,7 +509,10 @@ export default function StevesGameClient() {
                 min={1}
                 max={10000}
                 value={simRuns}
-                onChange={(e) => setSimRuns(Math.max(1, Math.min(10000, Number(e.target.value))))}
+                onChange={(e) => {
+                  setSimRuns(Math.max(1, Math.min(10000, Number(e.target.value))));
+                  setStepSim(null);
+                }}
                 className="w-28 px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm"
               />
             </div>
@@ -523,7 +522,10 @@ export default function StevesGameClient() {
               </label>
               <select
                 value={simStrategy}
-                onChange={(e) => setSimStrategy(e.target.value as SimStrategy)}
+                onChange={(e) => {
+                  setSimStrategy(e.target.value as SimStrategy);
+                  setStepSim(null);
+                }}
                 className="px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm"
               >
                 <option value="middle">Pick the Middle (Binary Search)</option>

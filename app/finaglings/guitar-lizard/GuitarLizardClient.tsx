@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useWakeLockSupported } from '../../hooks/useWakeLockSupported';
 import { NOTE_NAMES, ROOT_FRETS, SCALES, type NoteName } from './scales';
 
 type WakeLockSentinelLike = {
@@ -34,7 +35,7 @@ export default function GuitarLizardClient() {
 
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
   const [stayOnEnabled, setStayOnEnabled] = useState(false);
-  const [wakeLockSupported, setWakeLockSupported] = useState(false);
+  const wakeLockSupported = useWakeLockSupported();
 
   const scale = SCALES[scaleIdx];
   const position = scale.positions[posIdx];
@@ -74,14 +75,6 @@ export default function GuitarLizardClient() {
   };
 
   useEffect(() => {
-    if (typeof navigator !== 'undefined') {
-      try {
-        const supported = Boolean((navigator as NavigatorWithWakeLock).wakeLock?.request);
-        setWakeLockSupported(supported);
-      } catch {
-        setWakeLockSupported(false);
-      }
-    }
     const onVisibility = () => {
       if (document.visibilityState === 'visible' && stayOnEnabled && !wakeLockRef.current) {
         void requestWakeLock();
