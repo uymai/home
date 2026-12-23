@@ -12,6 +12,12 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [
       {
+        // The home page is the index now; mini-apps stay under /finaglings/.
+        source: "/finaglings",
+        destination: "/",
+        permanent: false,
+      },
+      {
         source: "/recipes",
         destination: "https://grimoire.uymai.net",
         permanent: true,

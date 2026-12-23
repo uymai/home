@@ -6,7 +6,7 @@ import "./globals.css";
 const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
-const SITE_DESCRIPTION = "A central hub for all my links, projects, and ways to connect with me";
+const SITE_DESCRIPTION = "Some of my links, projects, and ways to connect with me";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),

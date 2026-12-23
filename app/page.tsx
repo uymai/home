@@ -1,65 +1,34 @@
-import LinkCard from "./components/LinkCard";
-import Header from "./components/Header";
+import Link from "next/link";
+import CategoryCard from "./components/CategoryCard";
 import Footer from "./components/Footer";
+import Header from "./components/Header";
+import { CATEGORIES } from "./finaglings/projects";
 
 export default function Home() {
-  const links = [
-    {
-      title: "GitHub",
-      description: "Explore my open source projects and contributions",
-      url: "https://github.com/uymai",
-      icon: "/github.svg",
-      color: "bg-gray-100 dark:bg-gray-900",
-    },
-    {
-      title: "Mastodon",
-      description: "Follow me for updates, thoughts, and discussions",
-      url: "https://mstdn.io/@uymai",
-      icon: "/mastodon.svg",
-      color: "bg-purple-100 dark:bg-purple-950",
-    },
-    {
-      title: "Discord",
-      description: "Join me on Discord, where I hang out and chat in various servers",
-      url: "/discord",
-      icon: "/discord.svg",
-      color: "bg-indigo-100 dark:bg-indigo-950",
-    },
-    {
-      title: "Steam",
-      description: "Live Steam activity — recent games and achievements",
-      url: "/steam",
-      icon: "/steam.svg",
-      color: "bg-slate-100 dark:bg-slate-900",
-    },
-    {
-      title: "Finaglings",
-      description: "A drawer of one-off experiments, prototypes, and odd little projects worth keeping around",
-      url: "/finaglings",
-      icon: "/globe.svg",
-      color: "bg-amber-100 dark:bg-amber-950",
-    },
-  ];
-
   return (
     <div className="min-h-screen p-8 sm:p-12 max-w-6xl mx-auto">
-      <Header
-        title="uymai.net"
-        subtitle="Personal directory for all my links and resources"
-      />
+      <Header title="uymai.net" subtitle="Some of my links and projects">
+        <div className="mt-6">
+          <Link
+            href="/contact"
+            className="inline-block rounded-lg bg-indigo-600 px-5 py-2 font-medium text-white hover:bg-indigo-700 transition-colors"
+          >
+            Contact
+          </Link>
+        </div>
+      </Header>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-        {links.map((link) => (
-          <LinkCard
-            key={link.title}
-            title={link.title}
-            description={link.description}
-            url={link.url}
-            icon={link.icon}
-            color={link.color}
-          />
-        ))}
-      </div>
+      <main>
+        <h2 className="text-2xl font-bold">Finaglings</h2>
+        <p className="mt-1 mb-6 text-gray-600 dark:text-gray-400">
+          One-off experiments, prototypes, and odd little projects worth keeping around
+        </p>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {CATEGORIES.map((category) => (
+            <CategoryCard key={category.slug} category={category} />
+          ))}
+        </div>
+      </main>
 
       <Footer />
     </div>

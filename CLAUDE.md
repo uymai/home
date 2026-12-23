@@ -2,12 +2,13 @@
 
 ## Project Overview
 
-Personal homepage built with Next.js 16, React 19, TypeScript, and Tailwind CSS v4. The home page (`app/page.tsx`) links to the main sections:
+Personal homepage built with Next.js 16, React 19, TypeScript, and Tailwind CSS v4. The home page (`app/page.tsx`) is the index of everything else:
 
+- **Finaglings** — experiments and mini-apps, grouped into categories. The home page lists every app by name and each category has a page with descriptions at `/finaglings/<slug>` (`app/finaglings/[category]/page.tsx`). To add an app, add an entry to `CATEGORIES` in `app/finaglings/projects.ts`; both pages pick it up. `/finaglings` itself redirects to the home page.
+- **Contact** (`/contact`) — GitHub, Mastodon, Discord and Steam, linked from the button at the top of the home page
 - **Discord** (`/discord`) — casual gaming Discord server
 - **Steam** (`/steam`) — live Steam profile, recent games, and achievements, fetched server-side by `app/api/steam/route.ts` (needs `STEAM_API_KEY` and `STEAM_USER_ID` env vars)
-- **Finaglings** (`/finaglings`) — index of experiments and mini-apps; the project list lives in `app/finaglings/page.tsx`
-- **Contact** (`/contact`) and **Wishlist** (`/wishlist`, items in `app/wishlist/items.ts`) — intentionally unlinked and left out of the sitemap
+- **Wishlist** (`/wishlist`, items in `app/wishlist/items.ts`) — intentionally unlinked and left out of the sitemap
 - **Recipes** (`/recipes`) — redirects to https://grimoire.uymai.net (configured in `next.config.ts`)
 
 Mini-apps linked from Finaglings:

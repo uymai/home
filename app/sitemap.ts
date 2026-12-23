@@ -1,12 +1,14 @@
 import type { MetadataRoute } from "next";
+import { CATEGORIES, categoryPath } from "./finaglings/projects";
 import { SITE_URL } from "./site";
 
-// Public, linked pages only. /contact and /wishlist are intentionally unlisted.
+// Public, linked pages only. /wishlist is intentionally unlisted.
 const PATHS = [
   "/",
   "/discord",
   "/steam",
-  "/finaglings",
+  "/contact",
+  ...CATEGORIES.map(categoryPath),
   "/finaglings/nightlight",
   "/finaglings/guitar-lizard",
   "/finaglings/cube-timer",

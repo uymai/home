@@ -1,7 +1,7 @@
 {
   "name": "Rob's Links",
   "short_name": "Rob's Links",
-  "description": "Personal directory for all my links and resources",
+  "description": "Some of my links and projects",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",
