@@ -1,342 +1,416 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ACTIVE_CHARACTER_ID,
-  CORNER_RADIUS_FT,
-  DIRECTIONS,
-  FEET_PER_CELL,
-  RINK_COLS,
-  RINK_ROWS,
-  RINK_WIDTH_FT,
-  ROSTER,
+  BRACE_BONUS,
+  FORWARD_FREE_STEPS,
+  GOALS_TO_WIN,
+  canBrace,
+  carrierOf,
+  checkContest,
   createInitialState,
-  directionDelta,
-  generateSeed,
-  hashSeed,
-  isPlayableCell,
-  nextRandom,
+  legsBonus,
+  legalSteps,
+  passContest,
+  profileOf,
   reduceGameState,
-  rollDie,
+  shotContest,
+  stepCost,
 } from './engine';
-import { GameState } from './types';
+import { contestChance } from './dice';
+import { isInCrease, isNetCell, isPlayableCell } from './rink';
+import { GameAction, GameState, Position, Team } from './types';
 
-describe('rink geometry', () => {
-  it('marks interior cells as playable', () => {
-    const centerCol = Math.floor(RINK_COLS / 2);
-    const centerRow = Math.floor(RINK_ROWS / 2);
-    expect(isPlayableCell(centerCol, centerRow)).toBe(true);
-  });
+// --- Helpers: build an exact board position instead of hunting for a lucky seed -------
+type Setup = {
+  turn?: Team;
+  points?: number;
+  actionUsed?: boolean;
+  carrier?: string | null;
+  puckAt?: Position;
+  at?: Record<string, Position>;
+  seed?: string;
+};
 
-  it('marks out-of-bounds cells as not playable', () => {
-    expect(isPlayableCell(-1, 3)).toBe(false);
-    expect(isPlayableCell(RINK_COLS, 3)).toBe(false);
-    expect(isPlayableCell(3, -1)).toBe(false);
-    expect(isPlayableCell(3, RINK_ROWS)).toBe(false);
-  });
+// Every skater not mentioned in `at` stays where the faceoff put them.
+function board({ turn = 'home', points = 10, actionUsed = false, carrier = null, puckAt, at = {}, seed = 'board' }: Setup): GameState {
+  const base = createInitialState(seed);
+  const skaters = base.skaters.map((skater) => ({ ...skater, position: at[skater.id] ?? skater.position }));
+  const carrying = skaters.find((skater) => skater.id === carrier);
+  return {
+    ...base,
+    phase: 'skate',
+    turn,
+    points,
+    roll: points,
+    actionUsed,
+    skaters,
+    puck: { carrierId: carrier, position: carrying?.position ?? puckAt ?? { col: 20, row: 8 } },
+  };
+}
 
-  it('marks the exact corner tips as not playable, symmetric across all 4 corners', () => {
-    expect(isPlayableCell(0, 0)).toBe(false);
-    expect(isPlayableCell(RINK_COLS - 1, 0)).toBe(false);
-    expect(isPlayableCell(0, RINK_ROWS - 1)).toBe(false);
-    expect(isPlayableCell(RINK_COLS - 1, RINK_ROWS - 1)).toBe(false);
-  });
+const find = (state: GameState, id: string) => state.skaters.find((skater) => skater.id === id)!;
 
-  it('marks the midpoint of each straight edge as playable', () => {
-    const centerCol = Math.floor(RINK_COLS / 2);
-    const centerRow = Math.floor(RINK_ROWS / 2);
-    expect(isPlayableCell(centerCol, 0)).toBe(true);
-    expect(isPlayableCell(centerCol, RINK_ROWS - 1)).toBe(true);
-    expect(isPlayableCell(0, centerRow)).toBe(true);
-    expect(isPlayableCell(RINK_COLS - 1, centerRow)).toBe(true);
-  });
+// Tries seeds until the action comes out the way the test needs.
+function untilOutcome(setup: Setup, action: GameAction, wanted: (state: GameState) => boolean): GameState {
+  for (let i = 0; i < 500; i += 1) {
+    const next = reduceGameState(board({ ...setup, seed: `try-${i}` }), action);
+    if (wanted(next)) return next;
+  }
+  throw new Error('No seed produced the wanted outcome');
+}
 
-  it('marks a point well inside a corner arc as not playable', () => {
-    expect(isPlayableCell(1, 1)).toBe(false);
-  });
-
-  it('marks a point just outside the corner arc but still in bounds as playable', () => {
-    const cornerRadiusCells = CORNER_RADIUS_FT / FEET_PER_CELL;
-    const farEnough = Math.ceil(cornerRadiusCells) + 1;
-    expect(isPlayableCell(farEnough, 0)).toBe(true);
-    expect(isPlayableCell(0, farEnough)).toBe(true);
-  });
-
-  it('keeps the center cell playable', () => {
-    const centerCol = Math.floor(RINK_COLS / 2);
-    const centerRow = Math.floor(RINK_ROWS / 2);
-    expect(isPlayableCell(centerCol, centerRow)).toBe(true);
-  });
-
-  it('keeps the corner radius smaller than half the rink width', () => {
-    expect(CORNER_RADIUS_FT).toBeLessThan(RINK_WIDTH_FT / 2);
-  });
-});
-
-describe('seeded PRNG', () => {
-  it('hashSeed is deterministic for the same string', () => {
-    expect(hashSeed('checks-and-creases')).toBe(hashSeed('checks-and-creases'));
-    expect(hashSeed('a')).not.toBe(hashSeed('b'));
-  });
-
-  it('nextRandom is deterministic and produces a value in [0, 1)', () => {
-    const a = nextRandom(12345);
-    const b = nextRandom(12345);
-    expect(a).toEqual(b);
-    expect(a.value).toBeGreaterThanOrEqual(0);
-    expect(a.value).toBeLessThan(1);
-  });
-
-  it('nextRandom advances state so consecutive calls differ', () => {
-    const first = nextRandom(12345);
-    const second = nextRandom(first.nextState);
-    expect(second.nextState).not.toBe(first.nextState);
-  });
-
-  it('rollDie stays within [1, sides] for every supported die across many draws', () => {
-    const dice: Array<6 | 8 | 12 | 20> = [6, 8, 12, 20];
-    for (const sides of dice) {
-      let rngState = hashSeed(`die-${sides}`);
-      for (let i = 0; i < 500; i += 1) {
-        const roll = rollDie(sides, rngState);
-        expect(Number.isInteger(roll.value)).toBe(true);
-        expect(roll.value).toBeGreaterThanOrEqual(1);
-        expect(roll.value).toBeLessThanOrEqual(sides);
-        rngState = roll.nextState;
-      }
-    }
-  });
-
-  it('rollDie produces an identical sequence for two independent runs from the same seed', () => {
-    const rollSequence = (seed: string) => {
-      let rngState = hashSeed(seed);
-      const rolls: number[] = [];
-      for (let i = 0; i < 20; i += 1) {
-        const roll = rollDie(20, rngState);
-        rolls.push(roll.value);
-        rngState = roll.nextState;
-      }
-      return rolls;
-    };
-    expect(rollSequence('same-seed')).toEqual(rollSequence('same-seed'));
-  });
-
-  it('generateSeed returns a non-empty lowercase alphanumeric string', () => {
-    const seed = generateSeed();
-    expect(seed.length).toBeGreaterThan(0);
-    expect(seed).toMatch(/^[a-z0-9]+$/);
-  });
-});
-
-describe('directions', () => {
-  it('has exactly 8 unique compass directions', () => {
-    expect(DIRECTIONS).toHaveLength(8);
-    expect(new Set(DIRECTIONS).size).toBe(8);
-  });
-
-  it('maps each direction to a unique unit-vector delta with no (0,0)', () => {
-    const deltas = DIRECTIONS.map(directionDelta);
-    for (const delta of deltas) {
-      expect([-1, 0, 1]).toContain(delta.dc);
-      expect([-1, 0, 1]).toContain(delta.dr);
-      expect(delta.dc === 0 && delta.dr === 0).toBe(false);
-    }
-    const uniqueDeltas = new Set(deltas.map((d) => `${d.dc},${d.dr}`));
-    expect(uniqueDeltas.size).toBe(8);
-  });
-});
-
-describe('roster', () => {
-  it('has unique character ids', () => {
-    const ids = ROSTER.map((character) => character.id);
-    expect(new Set(ids).size).toBe(ids.length);
-  });
-
-  it('has exactly one d20 character, and it is the active on-ice character', () => {
-    const d20Characters = ROSTER.filter((character) => character.dieSides === 20);
-    expect(d20Characters).toHaveLength(1);
-    expect(d20Characters[0].id).toBe(ACTIVE_CHARACTER_ID);
-  });
-
-  it('includes distinct dice across the roster', () => {
-    const dieSides = ROSTER.map((character) => character.dieSides);
-    expect(new Set(dieSides).size).toBe(dieSides.length);
-  });
-});
+function expectSaneBoard(state: GameState) {
+  const cells = state.skaters.map((skater) => `${skater.position.col},${skater.position.row}`);
+  expect(new Set(cells).size).toBe(cells.length);
+  for (const skater of state.skaters) {
+    expect(isPlayableCell(skater.position.col, skater.position.row)).toBe(true);
+    expect(isNetCell(skater.position)).toBe(false);
+    const inOwnCrease = isInCrease(skater.position, skater.team);
+    expect(inOwnCrease).toBe(skater.profileId === 'goalie');
+  }
+  expect(isPlayableCell(state.puck.position.col, state.puck.position.row)).toBe(true);
+  expect(isNetCell(state.puck.position)).toBe(false);
+  const carrier = carrierOf(state);
+  if (carrier) expect(state.puck.position).toEqual(carrier.position);
+  expect(state.points).toBeGreaterThanOrEqual(0);
+}
 
 describe('createInitialState', () => {
-  it('starts the active character at the exact center of the rink', () => {
+  it('lines up two mirrored teams of six for a faceoff', () => {
     const state = createInitialState('a-seed');
-    const centerCol = Math.floor(RINK_COLS / 2);
-    const centerRow = Math.floor(RINK_ROWS / 2);
-    expect(state.position).toEqual({ col: centerCol, row: centerRow });
-    expect(state.character.id).toBe(ACTIVE_CHARACTER_ID);
-    expect(isPlayableCell(state.position.col, state.position.row)).toBe(true);
-  });
-
-  it('starts with zero remaining points and a non-empty log', () => {
-    const state = createInitialState('a-seed');
-    expect(state.remainingPoints).toBe(0);
-    expect(state.skates).toBe(0);
-    expect(state.checks).toBe(0);
-    expect(state.lastRoll).toBeNull();
-    expect(state.lastStep).toBeNull();
-    expect(state.log.length).toBeGreaterThan(0);
-  });
-
-  it('derives rngState deterministically from the given seed', () => {
-    const state = createInitialState('a-seed');
-    expect(state.seed).toBe('a-seed');
-    expect(state.rngState).toBe(hashSeed('a-seed'));
-  });
-
-  it('generates its own seed when none is provided', () => {
-    const state = createInitialState();
-    expect(state.seed).toMatch(/^[a-z0-9]+$/);
-    expect(state.rngState).toBe(hashSeed(state.seed));
-  });
-});
-
-describe('reduceGameState: roll', () => {
-  it('rolls the active character die and sets remainingPoints to the result', () => {
-    const state = createInitialState('roll-seed');
-    const next = reduceGameState(state, { type: 'roll' });
-    expect(next.remainingPoints).toBeGreaterThanOrEqual(1);
-    expect(next.remainingPoints).toBeLessThanOrEqual(state.character.dieSides);
-    expect(next.lastRoll).toBe(next.remainingPoints);
-    expect(next.skates).toBe(state.skates + 1);
-    expect(next.log.length).toBeGreaterThan(state.log.length);
-  });
-
-  it('no-ops if a skate is already in progress', () => {
-    const state = createInitialState('roll-seed');
-    const midSkate = reduceGameState(state, { type: 'roll' });
-    const again = reduceGameState(midSkate, { type: 'roll' });
-    expect(again).toBe(midSkate);
-  });
-});
-
-describe('reduceGameState: step', () => {
-  it('moves the character 1 cell and spends 1 point on a playable target', () => {
-    const state = createInitialState('step-seed');
-    const midSkate = reduceGameState(state, { type: 'roll' });
-    const next = reduceGameState(midSkate, { type: 'step', direction: 'N' });
-    expect(next.position).toEqual({ col: state.position.col, row: state.position.row - 1 });
-    expect(next.remainingPoints).toBe(midSkate.remainingPoints - 1);
-    expect(next.lastStep).toEqual({
-      direction: 'N',
-      from: state.position,
-      to: next.position,
-      blocked: false,
-    });
-    expect(next.log.at(-1)).toMatch(/skated/i);
-  });
-
-  it('spends the point but leaves position unchanged when the target is not playable', () => {
-    const centerCol = Math.floor(RINK_COLS / 2);
-    const edgeOfIce: GameState = {
-      ...createInitialState('boards-seed'),
-      position: { col: centerCol, row: 0 },
-      remainingPoints: 3,
-    };
-    const next = reduceGameState(edgeOfIce, { type: 'step', direction: 'N' });
-    expect(next.position).toEqual({ col: centerCol, row: 0 });
-    expect(next.remainingPoints).toBe(2);
-    expect(next.lastStep).toEqual({
-      direction: 'N',
-      from: { col: centerCol, row: 0 },
-      to: { col: centerCol, row: 0 },
-      blocked: true,
-    });
-    expect(next.log.at(-1)).toMatch(/boards/i);
-  });
-
-  it('no-ops if there are no points left to spend', () => {
-    const state = createInitialState('step-seed');
-    const again = reduceGameState(state, { type: 'step', direction: 'N' });
-    expect(again).toBe(state);
-  });
-});
-
-describe('reduceGameState: end-skate', () => {
-  it('discards remaining points and logs how many were unused', () => {
-    const midSkate: GameState = { ...createInitialState('end-seed'), remainingPoints: 4 };
-    const next = reduceGameState(midSkate, { type: 'end-skate' });
-    expect(next.remainingPoints).toBe(0);
-    expect(next.log.at(-1)).toMatch(/4/);
-  });
-
-  it('no-ops if there are no points to discard', () => {
-    const state = createInitialState('end-seed');
-    const again = reduceGameState(state, { type: 'end-skate' });
-    expect(again).toBe(state);
-  });
-});
-
-describe('reduceGameState: full-turn sequencing', () => {
-  it('reaches exactly 0 remaining points after spending every rolled point, then ignores further steps', () => {
-    let state = createInitialState('sequence-seed');
-    state = reduceGameState(state, { type: 'roll' });
-    const points = state.remainingPoints;
-    for (let i = 0; i < points; i += 1) {
-      state = reduceGameState(state, { type: 'step', direction: 'E' });
+    expect(state.phase).toBe('faceoff');
+    expect(state.score).toEqual({ home: 0, away: 0 });
+    for (const team of ['home', 'away'] as const) {
+      const profiles = state.skaters.filter((skater) => skater.team === team).map((skater) => skater.profileId);
+      expect(profiles.sort()).toEqual(['center', 'defense', 'defense', 'goalie', 'wing', 'wing']);
     }
-    expect(state.remainingPoints).toBe(0);
-    const beforeExtraStep = state;
-    state = reduceGameState(state, { type: 'step', direction: 'E' });
-    expect(state).toBe(beforeExtraStep);
+    for (const skater of state.skaters.filter((entry) => entry.team === 'home')) {
+      const twin = find(state, skater.id.replace('home', 'away'));
+      expect(twin.position).toEqual({ col: 40 - skater.position.col, row: skater.position.row });
+    }
+    expectSaneBoard(state);
   });
 
-  it('never lets the character leave a playable cell across many roll/step cycles', () => {
-    let state = createInitialState('property-seed');
-    let directionIndex = 0;
-    for (let cycle = 0; cycle < 40; cycle += 1) {
-      state = reduceGameState(state, { type: 'roll' });
-      while (state.remainingPoints > 0) {
-        const direction = DIRECTIONS[directionIndex % DIRECTIONS.length];
-        directionIndex += 1;
-        state = reduceGameState(state, { type: 'step', direction });
-        expect(isPlayableCell(state.position.col, state.position.row)).toBe(true);
+  it('gives each profile a different set of dice', () => {
+    const state = createInitialState('a-seed');
+    const dice = ['home-c', 'home-lw', 'home-ld', 'home-g'].map((id) => JSON.stringify(profileOf(find(state, id)).dice));
+    expect(new Set(dice).size).toBe(4);
+  });
+});
+
+describe('faceoff', () => {
+  it('gives the puck and the first turn to whichever center rolled higher', () => {
+    const winners = new Set<Team>();
+    for (let i = 0; i < 40; i += 1) {
+      const state = reduceGameState(createInitialState(`drop-${i}`), { type: 'drop-puck' });
+      const { home, away } = state.faceoffRolls!;
+      expect(home).not.toBe(away);
+      const winner: Team = home > away ? 'home' : 'away';
+      expect(state.turn).toBe(winner);
+      expect(state.puck.carrierId).toBe(`${winner}-c`);
+      expect(state.phase).toBe('roll');
+      winners.add(winner);
+    }
+    expect(winners.size).toBe(2);
+  });
+
+  it('is the only thing you can do before the puck drops', () => {
+    const state = createInitialState('a-seed');
+    expect(reduceGameState(state, { type: 'roll' })).toBe(state);
+    expect(reduceGameState(state, { type: 'end-turn' })).toBe(state);
+  });
+});
+
+describe('rolling for movement', () => {
+  it('rolls a d20 into a pool the whole team shares, once per turn', () => {
+    const ready = reduceGameState(createInitialState('roll'), { type: 'drop-puck' });
+    const rolled = reduceGameState(ready, { type: 'roll' });
+    expect(rolled.phase).toBe('skate');
+    expect(rolled.points).toBeGreaterThanOrEqual(1);
+    expect(rolled.points).toBeLessThanOrEqual(20);
+    expect(rolled.roll).toBe(rolled.points);
+    expect(reduceGameState(rolled, { type: 'roll' })).toBe(rolled);
+  });
+});
+
+describe('skating', () => {
+  it('spends forwards free steps before touching the pool', () => {
+    let state = board({ points: 5 });
+    for (let i = 0; i < FORWARD_FREE_STEPS; i += 1) {
+      state = reduceGameState(state, { type: 'step', skaterId: 'home-lw', direction: 'W' });
+      expect(state.points).toBe(5);
+    }
+    state = reduceGameState(state, { type: 'step', skaterId: 'home-lw', direction: 'W' });
+    expect(state.points).toBe(4);
+  });
+
+  it('charges defensemen double past the red line, and only them', () => {
+    const state = board({ points: 5, at: { 'home-ld': { col: 20, row: 2 }, 'away-ld': { col: 20, row: 4 } } });
+    expect(stepCost(find(state, 'home-ld'), { col: 21, row: 2 })).toBe(2);
+    expect(stepCost(find(state, 'home-ld'), { col: 19, row: 2 })).toBe(1);
+    expect(stepCost(find(state, 'away-ld'), { col: 19, row: 4 })).toBe(2);
+    const next = reduceGameState(state, { type: 'step', skaterId: 'home-ld', direction: 'E' });
+    expect(next.points).toBe(3);
+  });
+
+  it('will not let a defenseman cross without the points for it', () => {
+    const state = board({ points: 1, at: { 'home-ld': { col: 20, row: 2 } } });
+    expect(reduceGameState(state, { type: 'step', skaterId: 'home-ld', direction: 'E' })).toBe(state);
+  });
+
+  it('refuses boards, nets, other players, the crease and the other team', () => {
+    const state = board({
+      at: {
+        'home-lw': { col: 20, row: 0 },
+        'home-rw': { col: 21, row: 0 },
+        'home-ld': { col: 1, row: 7 },
+        'home-rd': { col: 4, row: 8 },
+      },
+    });
+    const refused: GameAction[] = [
+      { type: 'step', skaterId: 'home-lw', direction: 'N' },
+      { type: 'step', skaterId: 'home-lw', direction: 'E' },
+      { type: 'step', skaterId: 'home-ld', direction: 'S' },
+      { type: 'step', skaterId: 'home-rd', direction: 'W' },
+      { type: 'step', skaterId: 'away-c', direction: 'E' },
+    ];
+    for (const action of refused) expect(reduceGameState(state, action)).toBe(state);
+  });
+
+  it('keeps the goalie in the crease', () => {
+    const state = board({ points: 10 });
+    const out = reduceGameState(state, { type: 'step', skaterId: 'home-g', direction: 'E' });
+    expect(find(out, 'home-g').position).toEqual({ col: 3, row: 8 });
+    expect(reduceGameState(out, { type: 'step', skaterId: 'home-g', direction: 'E' })).toBe(out);
+  });
+
+  it('carries the puck along, and scoops up a loose one', () => {
+    const carrying = reduceGameState(board({ carrier: 'home-c' }), { type: 'step', skaterId: 'home-c', direction: 'N' });
+    expect(carrying.puck).toEqual({ carrierId: 'home-c', position: { col: 19, row: 7 } });
+    const scooped = reduceGameState(board({ puckAt: { col: 20, row: 8 } }), { type: 'step', skaterId: 'home-c', direction: 'E' });
+    expect(scooped.puck.carrierId).toBe('home-c');
+  });
+});
+
+describe('fresh legs', () => {
+  it('never decreases as points go up', () => {
+    for (let points = 1; points <= 20; points += 1) {
+      expect(legsBonus(points)).toBeGreaterThanOrEqual(legsBonus(points - 1));
+    }
+    expect(legsBonus(20)).toBeGreaterThan(legsBonus(1));
+  });
+});
+
+describe('checking', () => {
+  const setup: Setup = { carrier: 'away-c', at: { 'away-c': { col: 20, row: 8 } }, points: 12 };
+  const check: GameAction = { type: 'check', skaterId: 'home-c' };
+
+  it('works better the more movement you have left', () => {
+    const chance = (points: number) => contestChance(checkContest(board({ ...setup, points }), 'home-c')!);
+    expect(chance(20)).toBeGreaterThan(chance(10));
+    expect(chance(10)).toBeGreaterThan(chance(1));
+  });
+
+  it('needs an adjacent opposing puck carrier, a point and an unused action', () => {
+    expect(checkContest(board(setup), 'home-c')).not.toBeNull();
+    expect(checkContest(board(setup), 'home-lw')).toBeNull();
+    expect(checkContest(board({ ...setup, points: 0 }), 'home-c')).toBeNull();
+    expect(checkContest(board({ ...setup, actionUsed: true }), 'home-c')).toBeNull();
+    expect(checkContest(board({ ...setup, carrier: 'home-lw' }), 'home-c')).toBeNull();
+    expect(checkContest(board({ ...setup, turn: 'away' }), 'home-c')).toBeNull();
+  });
+
+  it('takes the puck on a win and leaves it on a loss, costing a point and the action either way', () => {
+    const won = untilOutcome(setup, check, (state) => state.lastContest!.success);
+    expect(won.puck).toEqual({ carrierId: 'home-c', position: { col: 19, row: 8 } });
+    const lost = untilOutcome(setup, check, (state) => !state.lastContest!.success);
+    expect(lost.puck.carrierId).toBe('away-c');
+    for (const state of [won, lost]) {
+      expect(state.points).toBe(11);
+      expect(state.actionUsed).toBe(true);
+      expect(state.turn).toBe('home');
+    }
+  });
+
+  it('is harder against a carrier who braced to take the check', () => {
+    const state = board(setup);
+    const braced = { ...state, skaters: state.skaters.map((s) => (s.id === 'away-c' ? { ...s, braced: true } : s)) };
+    expect(contestChance(checkContest(braced, 'home-c')!)).toBeLessThan(contestChance(checkContest(state, 'home-c')!));
+    expect(checkContest(braced, 'home-c')!.defend.modifiers).toContainEqual(expect.objectContaining({ value: BRACE_BONUS }));
+  });
+});
+
+describe('bracing', () => {
+  it('lasts through the opponent turn and wears off when your next turn starts', () => {
+    const ready = board({ carrier: 'home-c' });
+    expect(canBrace(ready)).toBe(true);
+    let state = reduceGameState(ready, { type: 'brace' });
+    expect(find(state, 'home-c').braced).toBe(true);
+    expect(state.actionUsed).toBe(true);
+    state = reduceGameState(state, { type: 'end-turn' });
+    expect(find(state, 'home-c').braced).toBe(true);
+    state = reduceGameState(reduceGameState(state, { type: 'roll' }), { type: 'end-turn' });
+    expect(find(state, 'home-c').braced).toBe(false);
+  });
+
+  it('needs the puck', () => {
+    expect(canBrace(board({ carrier: 'away-c' }))).toBe(false);
+    expect(canBrace(board({ carrier: null }))).toBe(false);
+  });
+});
+
+describe('passing', () => {
+  const setup: Setup = { carrier: 'home-c' };
+  const pass: GameAction = { type: 'pass', targetId: 'home-lw' };
+  const chance = (extra: Setup) => contestChance(passContest(board({ ...setup, ...extra }), 'home-lw')!);
+
+  it('gets harder with distance and with opponents in the lane', () => {
+    const near = chance({ at: { 'home-lw': { col: 19, row: 4 } } });
+    const far = chance({ at: { 'home-lw': { col: 7, row: 4 } } });
+    const covered = chance({ at: { 'home-lw': { col: 19, row: 4 }, 'away-lw': { col: 19, row: 6 } } });
+    expect(far).toBeLessThan(near);
+    expect(covered).toBeLessThan(near);
+  });
+
+  it('arrives on a success', () => {
+    const state = untilOutcome(setup, pass, (next) => next.lastContest!.success);
+    expect(state.puck).toEqual({ carrierId: 'home-lw', position: find(state, 'home-lw').position });
+  });
+
+  it('is picked off by a defender in the lane, or goes loose if nobody is there', () => {
+    const failed = (next: GameState) => !next.lastContest!.success;
+    const picked = untilOutcome({ ...setup, at: { 'home-lw': { col: 19, row: 4 }, 'away-lw': { col: 19, row: 6 } } }, pass, failed);
+    expect(picked.puck.carrierId).toBe('away-lw');
+    const loose = untilOutcome({ ...setup, at: { 'home-lw': { col: 7, row: 2 } } }, pass, failed);
+    expect(loose.puck.carrierId).toBeNull();
+    expectSaneBoard(loose);
+  });
+
+  it('only goes to a teammate, and only from your own carrier', () => {
+    expect(passContest(board(setup), 'away-c')).toBeNull();
+    expect(passContest(board(setup), 'home-c')).toBeNull();
+    expect(passContest(board({ carrier: 'away-c' }), 'home-lw')).toBeNull();
+  });
+});
+
+describe('shooting', () => {
+  const setup: Setup = { carrier: 'home-c', at: { 'home-c': { col: 32, row: 8 } }, points: 10 };
+  const chance = (extra: Setup) => contestChance(shotContest(board({ ...setup, ...extra }))!);
+
+  it('is only allowed from the attacking half, in front of the goal line, and never by a goalie', () => {
+    expect(shotContest(board(setup))).not.toBeNull();
+    expect(shotContest(board({ carrier: 'home-c' }))).toBeNull();
+    expect(shotContest(board({ carrier: 'home-c', at: { 'home-c': { col: 40, row: 8 } } }))).toBeNull();
+    expect(shotContest(board({ carrier: 'home-g' }))).toBeNull();
+  });
+
+  it('gets harder from further out and with bodies in the lane', () => {
+    expect(chance({ at: { 'home-c': { col: 23, row: 8 } } })).toBeLessThan(chance({}));
+    expect(chance({ at: { 'home-c': { col: 32, row: 8 }, 'away-ld': { col: 35, row: 8 } } })).toBeLessThan(chance({}));
+  });
+
+  it('gets harder when the goalie is well positioned', () => {
+    const wide = { 'home-c': { col: 34, row: 3 } };
+    const onAngle = chance({ at: { ...wide, 'away-g': { col: 37, row: 7 } } });
+    const caughtOut = chance({ at: { ...wide, 'away-g': { col: 37, row: 9 } } });
+    expect(onAngle).toBeLessThan(caughtOut);
+  });
+
+  it('scores: one up on the board and back to center ice', () => {
+    const state = untilOutcome(setup, { type: 'shoot' }, (next) => next.lastContest!.success);
+    expect(state.score).toEqual({ home: 1, away: 0 });
+    expect(state.phase).toBe('faceoff');
+    expect(state.puck).toEqual({ carrierId: null, position: { col: 20, row: 8 } });
+    expect(find(state, 'home-c').position).toEqual({ col: 19, row: 8 });
+  });
+
+  it('is either held by the goalie or kicked out as a rebound when stopped', () => {
+    const held = untilOutcome(setup, { type: 'shoot' }, (next) => next.puck.carrierId === 'away-g');
+    const rebound = untilOutcome(setup, { type: 'shoot' }, (next) => next.phase === 'skate' && next.puck.carrierId === null);
+    for (const state of [held, rebound]) {
+      expect(state.score.home).toBe(0);
+      expect(state.turn).toBe('home');
+      expectSaneBoard(state);
+    }
+  });
+
+  it('never leaves a rebound in a crease, where skaters could not reach it', () => {
+    for (let i = 0; i < 300; i += 1) {
+      const { puck } = reduceGameState(board({ ...setup, seed: `rebound-${i}` }), { type: 'shoot' });
+      if (puck.carrierId === null) {
+        expect(isInCrease(puck.position, 'home') || isInCrease(puck.position, 'away')).toBe(false);
       }
     }
-    expect(state.skates).toBe(40);
+  });
+
+  it('punishes a goalie who is out of position and rewards one who is square to the shot', () => {
+    const position = (goalie: Position) =>
+      shotContest(board({ ...setup, at: { 'home-c': { col: 34, row: 3 }, 'away-g': goalie } }))!.defend.modifiers.find(
+        (modifier) => modifier.label === 'Goalie position',
+      )!.value;
+    expect(position({ col: 37, row: 9 })).toBeLessThan(0);
+    expect(position({ col: 37, row: 7 })).toBeGreaterThan(0);
+  });
+
+  it('ends the game at the winning goal, after which only a new game works', () => {
+    let won: GameState | null = null;
+    for (let i = 0; i < 500 && !won; i += 1) {
+      const state = { ...board({ ...setup, seed: `win-${i}` }), score: { home: GOALS_TO_WIN - 1, away: 0 } };
+      const next = reduceGameState(state, { type: 'shoot' });
+      if (next.lastContest!.success) won = next;
+    }
+    expect(won!.phase).toBe('game-over');
+    expect(won!.winner).toBe('home');
+    expect(reduceGameState(won!, { type: 'drop-puck' })).toBe(won);
+    expect(reduceGameState(won!, { type: 'new-game' }).score).toEqual({ home: 0, away: 0 });
   });
 });
 
-describe('reduceGameState: new-game', () => {
-  it('resets to center ice with zero points and a fresh log', () => {
-    let state = createInitialState('reset-seed');
-    state = reduceGameState(state, { type: 'roll' });
-    state = reduceGameState(state, { type: 'step', direction: 'N' });
-    const reset = reduceGameState(state, { type: 'new-game', seed: 'reset-seed' });
-    expect(reset.position).toEqual(createInitialState('reset-seed').position);
-    expect(reset.remainingPoints).toBe(0);
-    expect(reset.seed).toBe('reset-seed');
-    expect(reset.log).toEqual(createInitialState('reset-seed').log);
-  });
-
-  it('generates a fresh seed when none is given', () => {
-    const state = createInitialState('reset-seed');
-    const reset = reduceGameState(state, { type: 'new-game' });
-    expect(reset.seed).toMatch(/^[a-z0-9]+$/);
+describe('ending a turn', () => {
+  it('hands over to the other team with a clean slate', () => {
+    const tired = reduceGameState(board({ points: 6, actionUsed: true }), { type: 'step', skaterId: 'home-lw', direction: 'W' });
+    const next = reduceGameState(tired, { type: 'end-turn' });
+    expect(next).toMatchObject({ turn: 'away', phase: 'roll', points: 0, actionUsed: false, roll: null });
+    expect(find(next, 'home-lw').freeSteps).toBe(FORWARD_FREE_STEPS);
   });
 });
 
-describe('cross-run determinism', () => {
-  it('replaying the same action sequence on two independent states yields identical final state', () => {
-    const runScript = (seed: string): GameState => {
-      let state = createInitialState(seed);
-      for (let cycle = 0; cycle < 10; cycle += 1) {
-        state = reduceGameState(state, { type: 'roll' });
-        let directionIndex = 0;
-        while (state.remainingPoints > 1) {
-          const direction = DIRECTIONS[directionIndex % DIRECTIONS.length];
-          directionIndex += 1;
-          state = reduceGameState(state, { type: 'step', direction });
-        }
-        state = reduceGameState(state, { type: 'end-skate' });
-      }
-      return state;
+describe('whole games', () => {
+  // A deliberately silly random player. It is not here to play well, only to push the
+  // rules through thousands of odd positions and check that none of them break.
+  function playRandomGame(seed: string, actions: number, onState: (state: GameState) => void): GameState {
+    let state = createInitialState(seed);
+    let dice = seed.length * 7919 + 1;
+    const pick = (max: number) => {
+      dice = (Math.imul(dice, 1103515245) + 12345) >>> 0;
+      return Math.floor((dice / 2 ** 32) * max);
     };
+    for (let i = 0; i < actions && state.phase !== 'game-over'; i += 1) {
+      if (state.phase === 'faceoff') state = reduceGameState(state, { type: 'drop-puck' });
+      else if (state.phase === 'roll') state = reduceGameState(state, { type: 'roll' });
+      else {
+        const mine = state.skaters.filter((skater) => skater.team === state.turn);
+        const skater = mine[pick(mine.length)];
+        const steps = legalSteps(state, skater.id);
+        const before = state;
+        const choice = pick(12);
+        if (choice === 0) state = reduceGameState(state, { type: 'shoot' });
+        else if (choice === 1) state = reduceGameState(state, { type: 'check', skaterId: skater.id });
+        else if (choice === 2) state = reduceGameState(state, { type: 'pass', targetId: skater.id });
+        else if (steps.length > 0) state = reduceGameState(state, { type: 'step', skaterId: skater.id, direction: steps[pick(steps.length)] });
+        if (state === before && state.points === 0) state = reduceGameState(state, { type: 'end-turn' });
+      }
+      onState(state);
+    }
+    return state;
+  }
 
-    expect(runScript('deterministic-seed')).toEqual(runScript('deterministic-seed'));
+  it('never puts the board in an impossible position', () => {
+    for (let game = 0; game < 10; game += 1) {
+      playRandomGame(`random-${'x'.repeat(game)}`, 600, expectSaneBoard);
+    }
+  });
+
+  it('replays identically from the same seed', () => {
+    expect(playRandomGame('same', 800, () => {})).toEqual(playRandomGame('same', 800, () => {}));
   });
 });

@@ -1,57 +1,105 @@
-// Shared types for the hockey engine (engine.ts) and UI (HockeyClient.tsx). Kept
-// framework-free like engine.ts — just plain data shapes.
+// Shared types for the rules (rink.ts, dice.ts, engine.ts) and the UI (HockeyClient.tsx).
+// Plain data shapes only: no React, no logic.
 
-export type DieSides = 6 | 8 | 12 | 20;
+export type DieSides = 4 | 6 | 8 | 10 | 12 | 20;
 
 export type Direction = 'N' | 'NE' | 'E' | 'SE' | 'S' | 'SW' | 'W' | 'NW';
 
-// A cell on the movement grid, zero-indexed from the top-left. See engine.ts's
-// FEET_PER_CELL for how this maps onto the rink's real-world feet.
-export type Position = {
-  col: number;
-  row: number;
+// A cell on the movement grid, zero-indexed from the top-left. See rink.ts's
+// FEET_PER_CELL for how this maps onto real-world feet.
+export type Position = { col: number; row: number };
+
+// Home defends the left net and attacks right; away is the mirror image.
+export type Team = 'home' | 'away';
+
+export type ProfileId = 'center' | 'wing' | 'defense' | 'goalie';
+
+// What a character is good at. Every contest is a d20 plus one of these, so a bigger
+// die means better on average, but never a guarantee.
+export type SkillDice = {
+  pass: DieSides;
+  shoot: DieSides;
+  check: DieSides;
+  // Protecting the puck while someone checks you.
+  handle: DieSides;
+  // Stopping shots. Only the goalie ever rolls this.
+  save: DieSides;
 };
 
-export type Character = {
+export type Profile = { id: ProfileId; name: string; role: string; perk: string; dice: SkillDice };
+
+// One player on the ice. `profileId` points at the shared character sheet (PROFILES in
+// engine.ts); everything else here changes as the game is played.
+export type Skater = {
   id: string;
-  name: string;
-  role: string;
-  color: string;
-  dieSides: DieSides;
+  team: Team;
+  profileId: ProfileId;
+  label: string;
+  position: Position;
+  // Steps this skater can still take this turn without spending the team's points.
+  freeSteps: number;
+  // Set by the "take a check" action; makes the puck harder to steal.
+  braced: boolean;
 };
 
-// The outcome of one applyStep call — kept around as GameState.lastStep so the UI
-// (or a future "camera shake on a bad bounce" type feature) can react to it.
-export type StepResult = {
-  direction: Direction;
-  from: Position;
-  to: Position;
-  blocked: boolean;
+// When carried, `position` always equals the carrier's position.
+export type Puck = { carrierId: string | null; position: Position };
+
+// --- Contests: any dice roll that decides a pass, shot or check -----------------------
+export type Modifier = { label: string; value: number };
+export type ContestSide = { dice: DieSides[]; modifiers: Modifier[] };
+export type Contest = { attack: ContestSide; defend: ContestSide };
+
+export type DieRoll = { sides: DieSides; value: number };
+export type ContestResult = {
+  success: boolean;
+  attackRolls: DieRoll[];
+  defendRolls: DieRoll[];
+  attackTotal: number;
+  defendTotal: number;
+  nextState: number;
 };
+
+// The most recent contest, kept so the UI can show both players the dice.
+export type ContestReport = {
+  kind: 'pass' | 'shot' | 'check';
+  headline: string;
+  success: boolean;
+  contest: Contest;
+  result: ContestResult;
+};
+
+// faceoff -> roll -> skate -> (end turn) -> roll -> skate -> ...
+//    ^                  |
+//    +------ goal ------+----> game-over
+export type Phase = 'faceoff' | 'roll' | 'skate' | 'game-over';
 
 export type GameState = {
   seed: string;
   rngState: number;
-  character: Character;
-  position: Position;
-  // How many movement points are left to spend on the current skate. 0 means no
-  // skate is in progress — you must 'roll' before you can 'step'.
-  remainingPoints: number;
-  skates: number;
-  // Reserved for a future puck-contesting mechanic (see createInitialState in
-  // engine.ts) — always 0 today, no action currently increments it.
-  checks: number;
-  lastRoll: number | null;
-  lastStep: StepResult | null;
+  phase: Phase;
+  turn: Team;
+  skaters: Skater[];
+  puck: Puck;
+  // This turn's movement: what was rolled, and what is left to spend.
+  roll: number | null;
+  points: number;
+  // Each turn allows one action (pass, shoot, check or take a check).
+  actionUsed: boolean;
+  score: Record<Team, number>;
+  winner: Team | null;
+  faceoffRolls: Record<Team, number> | null;
+  lastContest: ContestReport | null;
   log: string[];
 };
 
-// Everything the reducer (engine.ts's reduceGameState) knows how to do. 'roll' starts
-// a skate, 'step' spends one point moving, 'end-skate' bails out of the current one
-// early, and 'new-game' resets the whole thing (optionally with a specific seed, to
-// reproduce a run).
 export type GameAction =
+  | { type: 'drop-puck' }
   | { type: 'roll' }
-  | { type: 'step'; direction: Direction }
-  | { type: 'end-skate' }
+  | { type: 'step'; skaterId: string; direction: Direction }
+  | { type: 'pass'; targetId: string }
+  | { type: 'shoot' }
+  | { type: 'check'; skaterId: string }
+  | { type: 'brace' }
+  | { type: 'end-turn' }
   | { type: 'new-game'; seed?: string };

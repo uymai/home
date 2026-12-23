@@ -121,7 +121,7 @@ export default function FinaglingsPage() {
   const notGames: Project[] = [
     {
       title: "Checks and Creases",
-      description: "The start of an online hockey game — skate a character around a rounded rink on rolls of a d20.",
+      description: "Pass-and-play tabletop hockey for two: roll a d20 to skate, then pass, shoot or check.",
       url: "/hockey",
       icon: "/window.svg",
       color: "bg-blue-100 dark:bg-blue-950",

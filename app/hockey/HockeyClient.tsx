@@ -1,363 +1,469 @@
 'use client';
 
-import { useEffect, useMemo, useReducer, useRef } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import Link from 'next/link';
+import DiceReport from './DiceReport';
+import RinkSurface from './RinkSurface';
+import { contestChance } from './dice';
 import {
-  ACTIVE_CHARACTER_ID,
-  BLUE_LINE_X_FT,
-  CENTER_LINE_X_FT,
-  CORNER_RADIUS_FT,
-  CREASE_RADIUS_FT,
-  FACEOFF_CIRCLES,
-  FACEOFF_CIRCLE_RADIUS_FT,
-  FACEOFF_DOT_RADIUS_FT,
-  FEET_PER_CELL,
-  GOAL_LINE_X_FT,
-  RINK_LENGTH_FT,
-  RINK_WIDTH_FT,
-  ROSTER,
+  BRACE_BONUS,
+  GOALS_TO_WIN,
+  PROFILES,
+  TEAM_NAMES,
+  canBrace,
+  carrierOf,
+  checkContest,
   createInitialState,
-  generateSeed,
+  legalSteps,
+  legsBonus,
+  nameOf,
+  opponentOf,
+  passContest,
+  profileOf,
   reduceGameState,
+  shotContest,
+  stepCost,
+  stepTarget,
 } from './engine';
-import { Direction } from './types';
+import { FEET_PER_CELL, RINK_LENGTH_FT, RINK_WIDTH_FT, cellCenterFt, distanceInCells, isInFrontOfGoalLine, openNetFraction } from './rink';
+import { Contest, Direction, GameAction, GameState, Skater, Team } from './types';
 
-const DIRECTION_LABELS: Record<Direction, string> = {
-  N: '↑',
-  NE: '↗',
-  E: '→',
-  SE: '↘',
-  S: '↓',
-  SW: '↙',
-  W: '←',
-  NW: '↖',
+const DIRECTION_LABELS: Record<Direction, { arrow: string; name: string }> = {
+  N: { arrow: '↑', name: 'up' },
+  NE: { arrow: '↗', name: 'up and right' },
+  E: { arrow: '→', name: 'right' },
+  SE: { arrow: '↘', name: 'down and right' },
+  S: { arrow: '↓', name: 'down' },
+  SW: { arrow: '↙', name: 'down and left' },
+  W: { arrow: '←', name: 'left' },
+  NW: { arrow: '↖', name: 'up and left' },
 };
 
 // Arranges the 8 direction buttons as a compass around a blank center cell.
 const COMPASS_LAYOUT: Array<Direction | null> = ['NW', 'N', 'NE', 'W', null, 'E', 'SW', 'S', 'SE'];
 
-// How many screen pixels represent one foot of ice. This is a purely visual "zoom"
-// constant — it lives here, not in engine.ts, because the engine doesn't care how
-// big anything is drawn, only where things are in feet/cells.
-const PX_PER_FOOT = 8;
-const RINK_PX_WIDTH = RINK_LENGTH_FT * PX_PER_FOOT;
-const RINK_PX_HEIGHT = RINK_WIDTH_FT * PX_PER_FOOT;
-const RINK_MID_WIDTH_FT = RINK_WIDTH_FT / 2;
+// How many screen pixels represent one foot of ice. Purely visual, so it lives here and
+// not in the rules. The far view fits the whole rink across a desktop-width page.
+const ZOOM_PX_PER_FOOT = { close: 8, far: 3.6 };
 
-// Snapshot taken on pointerdown so pointermove can compute how far the pointer has
-// traveled and apply that as a scroll offset — see the three handlePointer* functions
-// below.
+// A press that moves less than this is a tap on a player, not a drag of the ice.
+const DRAG_THRESHOLD_PX = 6;
+
+// Teams differ by shape as well as color, so nobody has to tell blue from orange.
+const TEAM_TOKEN: Record<Team, string> = {
+  home: 'bg-blue-700 rounded-full',
+  away: 'bg-orange-700 rounded-md',
+};
+const TEAM_TEXT: Record<Team, string> = {
+  home: 'text-blue-700 dark:text-blue-300',
+  away: 'text-orange-700 dark:text-orange-300',
+};
+
+const BUTTON = 'rounded-lg px-4 py-2 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40';
+
 type DragState = {
   pointerId: number;
   startX: number;
   startY: number;
   scrollLeft: number;
   scrollTop: number;
+  isDragging: boolean;
 };
 
-export default function HockeyClient() {
-  // useReducer's 3-arg form calls createInitialState(generateSeed()) exactly once,
-  // on mount, to build the starting state — the same pattern warp-protocol uses.
-  const [state, dispatch] = useReducer(reduceGameState, generateSeed(), createInitialState);
-  const midSkate = state.remainingPoints > 0;
+function percent(contest: Contest): string {
+  return `${Math.round(contestChance(contest) * 100)}%`;
+}
 
-  // viewportRef: the scrollable box the rink sits inside — both the drag-to-pan
-  // handlers and the auto-recenter effect below read/write its scrollLeft/scrollTop.
+// Who to select when the player hasn't picked anyone: their puck carrier, or else their
+// closest skater to the puck.
+function defaultSkater(state: GameState): Skater {
+  const carrier = carrierOf(state);
+  if (carrier?.team === state.turn) {
+    return carrier;
+  }
+  return state.skaters
+    .filter((skater) => skater.team === state.turn && skater.profileId !== 'goalie')
+    .reduce((best, skater) =>
+      distanceInCells(skater.position, state.puck.position) < distanceInCells(best.position, state.puck.position) ? skater : best,
+    );
+}
+
+export default function HockeyClient() {
+  // The third argument builds the first state once, on mount, with a random seed.
+  const [state, dispatch] = useReducer(reduceGameState, undefined, () => createInitialState());
+  const [pickedId, setPickedId] = useState<string | null>(null);
+  const [zoom, setZoom] = useState<keyof typeof ZOOM_PX_PER_FOOT>('close');
+  const pxPerFoot = ZOOM_PX_PER_FOOT[zoom];
+  const cellPx = FEET_PER_CELL * pxPerFoot;
+
+  // A pick only counts while it belongs to the team whose turn it is, so handing the
+  // device over never leaves the other side's player selected.
+  const picked = state.skaters.find((skater) => skater.id === pickedId && skater.team === state.turn);
+  const selected = picked ?? defaultSkater(state);
+  const steps = legalSteps(state, selected.id);
+  const isSkating = state.phase === 'skate';
+
+  const takeStep = (direction: Direction) => {
+    setPickedId(selected.id);
+    dispatch({ type: 'step', skaterId: selected.id, direction });
+  };
+  // After an action the puck may have moved, so let the default selection follow it.
+  const act = (action: GameAction) => {
+    setPickedId(null);
+    dispatch(action);
+  };
+
+  // --- Camera ---------------------------------------------------------------------------
+  // The rink is larger than the box it is shown in. We keep the selected skater centered
+  // (or the puck, between turns), and let people drag the ice to look around.
   const viewportRef = useRef<HTMLDivElement>(null);
-  // dragStateRef: only set while a pointer is actively dragging (see
-  // handlePointerDown/Up). Using a ref instead of state avoids a re-render on every
-  // pixel of mouse movement.
-  const dragStateRef = useRef<DragState | null>(null);
-  // Tracks whether we've centered the view at least once, so the very first center
-  // (on page load) jumps instantly instead of visibly animating in.
+  // A ref rather than state: dragging changes it on every pixel and nothing on screen
+  // depends on it, so re-rendering would be wasted work.
+  const dragRef = useRef<DragState | null>(null);
   const hasCenteredRef = useRef(false);
 
-  // Character's pixel position within the (fixed-size) rink content, derived from
-  // its grid cell: cell -> feet (engine.ts's convention) -> pixels (PX_PER_FOOT).
-  const characterPx = useMemo(
-    () => ({
-      x: (state.position.col + 0.5) * FEET_PER_CELL * PX_PER_FOOT,
-      y: (state.position.row + 0.5) * FEET_PER_CELL * PX_PER_FOOT,
-    }),
-    [state.position],
-  );
-
-  // Camera follow: every time the character's position changes (i.e. after each
-  // step, not after rolling or ending a skate), scroll the viewport so the
-  // character stays centered. This runs on mount too, which is what centers the
-  // view on center ice initially instead of leaving it scrolled to the top-left.
+  const focus = cellCenterFt(isSkating ? selected.position : state.puck.position);
+  const focusX = focus.x * pxPerFoot;
+  const focusY = focus.y * pxPerFoot;
   useEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport) {
       return;
     }
     viewport.scrollTo({
-      left: characterPx.x - viewport.clientWidth / 2,
-      top: characterPx.y - viewport.clientHeight / 2,
+      left: focusX - viewport.clientWidth / 2,
+      top: focusY - viewport.clientHeight / 2,
+      // Jump on page load, glide after that.
       behavior: hasCenteredRef.current ? 'smooth' : 'auto',
     });
     hasCenteredRef.current = true;
-  }, [characterPx]);
-
-  // Drag-to-pan: lets a mouse user click-and-drag the ice around, the same way you'd
-  // pan a map. This is layered on top of the viewport's native overflow-auto scroll
-  // (trackpad/touch/scrollbar all still work) — both just move the same
-  // scrollLeft/scrollTop, so there's nothing to keep in sync between them.
-  //
-  // Pointer events (rather than separate mouse/touch handlers) cover mouse, touch,
-  // and pen with one code path. setPointerCapture keeps sending events to this
-  // element even if the pointer moves outside its bounds mid-drag.
+  }, [focusX, focusY]);
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const viewport = viewportRef.current;
-    if (!viewport) {
-      return;
-    }
-    viewport.setPointerCapture(event.pointerId);
-    // Remember where the drag started and where the scroll was at that moment, so
-    // handlePointerMove can compute an absolute offset rather than an
-    // error-accumulating relative one.
-    dragStateRef.current = {
+    const viewport = event.currentTarget;
+    dragRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
       scrollLeft: viewport.scrollLeft,
       scrollTop: viewport.scrollTop,
+      isDragging: false,
     };
   };
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const drag = dragStateRef.current;
-    const viewport = viewportRef.current;
-    if (!drag || !viewport || drag.pointerId !== event.pointerId) {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) {
       return;
     }
-    // Dragging right/down should reveal content to the left/above (like pulling a
-    // map toward you), so scroll moves opposite to the pointer's own movement.
-    viewport.scrollLeft = drag.scrollLeft - (event.clientX - drag.startX);
-    viewport.scrollTop = drag.scrollTop - (event.clientY - drag.startY);
+    const movedX = event.clientX - drag.startX;
+    const movedY = event.clientY - drag.startY;
+    if (!drag.isDragging) {
+      if (Math.hypot(movedX, movedY) < DRAG_THRESHOLD_PX) {
+        return;
+      }
+      drag.isDragging = true;
+      // Capturing keeps the drag alive outside the box. It also redirects the click that
+      // follows, so it must wait until we know this isn't a tap on a player.
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
+    // Scroll opposite to the pointer, like pulling a map toward you.
+    event.currentTarget.scrollLeft = drag.scrollLeft - movedX;
+    event.currentTarget.scrollTop = drag.scrollTop - movedY;
   };
 
-  const handlePointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
-    viewportRef.current?.releasePointerCapture(event.pointerId);
-    dragStateRef.current = null;
+  const handlePointerEnd = () => {
+    dragRef.current = null;
   };
+
+  // --- What the current player can do -----------------------------------------------------
+  const carrier = carrierOf(state);
+  const shot = shotContest(state);
+  const passes = state.skaters.flatMap((skater) => {
+    const contest = passContest(state, skater.id);
+    return contest ? [{ skater, contest }] : [];
+  });
+  const checks = state.skaters.flatMap((skater) => {
+    const contest = checkContest(state, skater.id);
+    return contest ? [{ skater, contest }] : [];
+  });
+  const braceAllowed = canBrace(state);
+  const hasAction = shot !== null || passes.length > 0 || checks.length > 0 || braceAllowed;
+
+  // While moving a goalie, show how much net the puck can currently see.
+  const opponent = opponentOf(selected.team);
+  const openNet =
+    selected.profileId === 'goalie' && carrier?.team !== selected.team && isInFrontOfGoalLine(state.puck.position, opponent)
+      ? openNetFraction(state.puck.position, selected.position, opponent)
+      : null;
+
+  const profile = profileOf(selected);
+  const puckCenter = cellCenterFt(state.puck.position);
+  // A carried puck sits on the corner of its carrier's token instead of hiding under it.
+  const puckOffset = carrier ? cellPx * 0.32 : 0;
 
   return (
-    <div className="min-h-screen p-8 sm:p-12 max-w-4xl mx-auto">
-      <header className="mb-12 text-center">
+    <div className="mx-auto min-h-screen max-w-4xl p-4 sm:p-12">
+      <header className="mb-6 text-center">
         <Link href="/" className="inline-block">
           <h1 className="text-4xl font-bold tracking-tight">Checks and Creases</h1>
-          <p className="mt-2 text-xl text-gray-600 dark:text-gray-400">The start of an online hockey game</p>
+          <p className="mt-2 text-xl text-gray-600 dark:text-gray-400">Pass-and-play tabletop hockey for two</p>
         </Link>
       </header>
 
-      {/*
-        The pannable viewport: a fixed-size window (h-[65vh]) onto the much bigger
-        rink below. `overflow-auto` gives native scrolling for free (scrollbar,
-        trackpad, touch); `[touch-action:none]` turns off the browser's own
-        touch-scroll gesture so touch drags go through our pointer handlers instead
-        (avoiding the two fighting over the same scroll position), and `cursor-grab`
-        signals to mouse users that this area can be dragged.
-      */}
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <p className="text-2xl font-bold tabular-nums">
+          <span className={TEAM_TEXT.home}>Home {state.score.home}</span>
+          <span className="mx-2 text-gray-500">–</span>
+          <span className={TEAM_TEXT.away}>{state.score.away} Away</span>
+        </p>
+        <button
+          type="button"
+          onClick={() => setZoom(zoom === 'close' ? 'far' : 'close')}
+          className="rounded-lg border border-gray-400 px-3 py-2 text-sm font-semibold dark:border-gray-600"
+        >
+          {zoom === 'close' ? 'Zoom out' : 'Zoom in'}
+        </button>
+      </div>
+
+      {/* `touch-action: none` hands touch drags to the handlers above instead of the
+          browser's own scrolling, so the two never fight over the scroll position. */}
       <div
         ref={viewportRef}
-        className="relative mx-auto h-[65vh] w-full max-w-3xl overflow-auto rounded-2xl border border-slate-400 [touch-action:none] cursor-grab active:cursor-grabbing dark:border-slate-700"
+        className="relative max-h-[55vh] w-full cursor-grab touch-none overflow-auto rounded-2xl border border-slate-400 active:cursor-grabbing dark:border-slate-700"
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
+        onPointerUp={handlePointerEnd}
+        onPointerCancel={handlePointerEnd}
       >
-        {/*
-          The rink's real content is this fixed-size box (RINK_PX_WIDTH x
-          RINK_PX_HEIGHT) sitting inside the scrollable viewport above — it's
-          usually bigger than the viewport, which is exactly what makes panning
-          necessary. The SVG below draws every marking directly in feet (its
-          viewBox is in feet, not pixels), so none of the drawing coordinates
-          need converting — only the outer width/height attributes (which control
-          how big it renders on screen) go through PX_PER_FOOT.
-        */}
-        <div className="relative" style={{ width: RINK_PX_WIDTH, height: RINK_PX_HEIGHT }}>
-          <svg
-            width={RINK_PX_WIDTH}
-            height={RINK_PX_HEIGHT}
-            viewBox={`0 0 ${RINK_LENGTH_FT} ${RINK_WIDTH_FT}`}
-            className="block select-none"
-          >
-            {/*
-              A clip path shaped exactly like the ice surface below (same rect,
-              same corner radius). Every marking is drawn inside a <g> using this
-              clip so nothing — a goal line, a faceoff circle, whatever gets added
-              later — can ever render past the rounded boards, even where a
-              marking's own math (e.g. a goal line drawn full-height) would
-              otherwise poke through a rounded corner.
-            */}
-            <defs>
-              <clipPath id="rink-boundary">
-                <rect x={0.5} y={0.5} width={RINK_LENGTH_FT - 1} height={RINK_WIDTH_FT - 1} rx={CORNER_RADIUS_FT} ry={CORNER_RADIUS_FT} />
-              </clipPath>
-            </defs>
+        <div className="relative mx-auto" style={{ width: RINK_LENGTH_FT * pxPerFoot, height: RINK_WIDTH_FT * pxPerFoot }}>
+          <RinkSurface pxPerFoot={pxPerFoot} />
 
-            {/* The ice surface itself — also the visual source of truth for the rounded
-                corners that engine.ts's isPlayableCell independently tests against. */}
-            <rect
-              x={0.5}
-              y={0.5}
-              width={RINK_LENGTH_FT - 1}
-              height={RINK_WIDTH_FT - 1}
-              rx={CORNER_RADIUS_FT}
-              ry={CORNER_RADIUS_FT}
-              className="fill-sky-50 stroke-slate-400 dark:fill-slate-800 dark:stroke-slate-600"
-              strokeWidth={0.5}
-            />
+          {/* Cells the selected skater can step to. Tap one to move there. */}
+          {steps.map((direction) => {
+            const target = stepTarget(selected, direction);
+            const cost = stepCost(selected, target);
+            return (
+              <button
+                key={direction}
+                type="button"
+                aria-label={`Skate ${DIRECTION_LABELS[direction].name}, costs ${cost}`}
+                onClick={() => takeStep(direction)}
+                className="absolute rounded-md border-2 border-dashed border-emerald-600 bg-emerald-400/30 text-xs font-bold text-emerald-900 hover:bg-emerald-400/60 dark:text-emerald-100"
+                style={{ left: target.col * cellPx, top: target.row * cellPx, width: cellPx, height: cellPx }}
+              >
+                {cost > 1 ? cost : ''}
+              </button>
+            );
+          })}
 
-            <g clipPath="url(#rink-boundary)">
-              {/*
-                Each crease is a semicircle sitting on its goal line, bulging into
-                the zone (toward center ice) rather than out past the boards. The
-                SVG arc command's sweep flag controls which of the two possible
-                semicircles gets drawn between the same two endpoints: sweep=1
-                bulges toward +x (right), sweep=0 toward -x (left). The left goal
-                line (index 0) needs to bulge right (toward center), and the right
-                goal line (index 1) needs to bulge left (toward center) — hence
-                `sweep = index === 0 ? 1 : 0`.
-              */}
-              {GOAL_LINE_X_FT.map((goalX, index) => {
-                const sweep = index === 0 ? 1 : 0;
-                return (
-                  <path
-                    key={`crease-${index}`}
-                    d={`M ${goalX} ${RINK_MID_WIDTH_FT - CREASE_RADIUS_FT} A ${CREASE_RADIUS_FT} ${CREASE_RADIUS_FT} 0 0 ${sweep} ${goalX} ${
-                      RINK_MID_WIDTH_FT + CREASE_RADIUS_FT
-                    } Z`}
-                    className="fill-sky-200 dark:fill-sky-900"
-                  />
-                );
-              })}
+          {state.skaters.map((skater) => {
+            const center = cellCenterFt(skater.position);
+            const size = cellPx * 0.8;
+            return (
+              <button
+                key={skater.id}
+                type="button"
+                aria-label={`${nameOf(skater)}, ${profileOf(skater).role}${skater.id === carrier?.id ? ', has the puck' : ''}`}
+                aria-pressed={isSkating && skater.id === selected.id}
+                disabled={!isSkating || skater.team !== state.turn}
+                onClick={() => setPickedId(skater.id)}
+                className={`absolute flex -translate-x-1/2 -translate-y-1/2 items-center justify-center font-bold text-white transition-all duration-300 ${TEAM_TOKEN[skater.team]} ${
+                  isSkating && skater.id === selected.id ? 'ring-4 ring-emerald-500' : 'ring-1 ring-black/40'
+                } ${skater.braced ? 'outline-2 outline-offset-4 outline-dashed outline-slate-700 dark:outline-slate-200' : ''}`}
+                style={{ left: center.x * pxPerFoot, top: center.y * pxPerFoot, width: size, height: size, fontSize: size * 0.42 }}
+              >
+                {skater.label}
+              </button>
+            );
+          })}
 
-              {GOAL_LINE_X_FT.map((x, index) => (
-                <line key={`goal-${index}`} x1={x} y1={0} x2={x} y2={RINK_WIDTH_FT} className="stroke-red-500" strokeWidth={0.5} />
-              ))}
-
-              {BLUE_LINE_X_FT.map((x, index) => (
-                <line key={`blue-${index}`} x1={x} y1={0} x2={x} y2={RINK_WIDTH_FT} className="stroke-blue-500" strokeWidth={0.8} />
-              ))}
-
-              <line x1={CENTER_LINE_X_FT} y1={0} x2={CENTER_LINE_X_FT} y2={RINK_WIDTH_FT} className="stroke-red-500" strokeWidth={0.8} />
-
-              {/* One blue circle at center ice, four red circles (2 per zone) — see
-                  FACEOFF_CIRCLES in engine.ts for how their positions are computed. */}
-              {FACEOFF_CIRCLES.map((circle, index) => (
-                <g key={`faceoff-${index}`}>
-                  <circle
-                    cx={circle.x}
-                    cy={circle.y}
-                    r={FACEOFF_CIRCLE_RADIUS_FT}
-                    fill="none"
-                    className={circle.color === 'blue' ? 'stroke-blue-500' : 'stroke-red-500'}
-                    strokeWidth={0.5}
-                  />
-                  <circle
-                    cx={circle.x}
-                    cy={circle.y}
-                    r={FACEOFF_DOT_RADIUS_FT}
-                    className={circle.color === 'blue' ? 'fill-blue-500' : 'fill-red-500'}
-                  />
-                </g>
-              ))}
-            </g>
-          </svg>
-
-          {/* The character token is a plain positioned div, not part of the SVG, so it
-              can use a CSS transition to glide between cells — SVG/grid-line placement
-              can't be animated the same way. */}
+          {/* pointer-events-none so the puck never blocks a tap on the player holding it. */}
           <div
-            className="absolute h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full bg-blue-600 ring-2 ring-black transition-all duration-300 dark:ring-white"
-            style={{ left: characterPx.x, top: characterPx.y }}
-            title={state.character.name}
+            aria-hidden
+            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-black ring-2 ring-white transition-all duration-300"
+            style={{
+              left: puckCenter.x * pxPerFoot + puckOffset,
+              top: puckCenter.y * pxPerFoot + puckOffset,
+              width: cellPx * 0.32,
+              height: cellPx * 0.32,
+            }}
           />
         </div>
       </div>
 
-      <section className="mt-8 flex flex-col items-center gap-4">
-        <p className="text-lg font-semibold">Points remaining: {state.remainingPoints}</p>
+      <section className="mt-6 flex flex-col items-center gap-4" aria-live="polite">
+        {state.lastContest && <DiceReport report={state.lastContest} />}
 
-        <div className="flex flex-wrap justify-center gap-3">
-          <button
-            type="button"
-            onClick={() => dispatch({ type: 'roll' })}
-            disabled={midSkate}
-            className="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white transition-all hover:scale-105 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:scale-100"
-          >
-            Take a Skate
-          </button>
-          <button
-            type="button"
-            onClick={() => dispatch({ type: 'end-skate' })}
-            disabled={!midSkate}
-            className="rounded-lg bg-slate-600 px-4 py-2 font-semibold text-white transition-all hover:scale-105 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:scale-100"
-          >
-            End Skate
-          </button>
-          <button
-            type="button"
-            onClick={() => dispatch({ type: 'new-game' })}
-            className="rounded-lg bg-gray-500 px-4 py-2 font-semibold text-white transition-all hover:scale-105 dark:bg-gray-700"
-          >
-            New Game
-          </button>
-        </div>
+        {state.phase === 'faceoff' && (
+          <>
+            <p className="text-lg font-semibold">Faceoff at center ice. Highest d20 gets the puck and goes first.</p>
+            <button type="button" onClick={() => act({ type: 'drop-puck' })} className={`${BUTTON} bg-emerald-700`}>
+              Drop the puck
+            </button>
+          </>
+        )}
 
-        <div className="grid grid-cols-3 gap-2">
-          {COMPASS_LAYOUT.map((direction, index) =>
-            direction ? (
-              <button
-                key={direction}
-                type="button"
-                onClick={() => dispatch({ type: 'step', direction })}
-                disabled={!midSkate}
-                className="h-12 w-12 rounded-lg bg-sky-600 text-xl font-bold text-white transition-all hover:scale-105 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:scale-100"
-              >
-                {DIRECTION_LABELS[direction]}
-              </button>
-            ) : (
-              <div key={`spacer-${index}`} />
-            ),
-          )}
-        </div>
+        {state.phase === 'roll' && (
+          <>
+            {state.faceoffRolls && (
+              <p className="tabular-nums">
+                Faceoff: Home rolled {state.faceoffRolls.home}, Away rolled {state.faceoffRolls.away}.
+              </p>
+            )}
+            <p className={`text-xl font-bold ${TEAM_TEXT[state.turn]}`}>{TEAM_NAMES[state.turn]}, you&apos;re up. Take the device and roll.</p>
+            <button type="button" onClick={() => act({ type: 'roll' })} className={`${BUTTON} bg-emerald-700`}>
+              Roll d20 for movement
+            </button>
+          </>
+        )}
+
+        {state.phase === 'game-over' && state.winner && (
+          <>
+            <p className={`text-2xl font-bold ${TEAM_TEXT[state.winner]}`}>{TEAM_NAMES[state.winner]} wins!</p>
+            <button type="button" onClick={() => act({ type: 'new-game' })} className={`${BUTTON} bg-emerald-700`}>
+              Play again
+            </button>
+          </>
+        )}
+
+        {isSkating && (
+          <>
+            <p className="text-center text-lg">
+              <strong className={TEAM_TEXT[state.turn]}>{TEAM_NAMES[state.turn]}</strong> rolled {state.roll}.{' '}
+              <strong className="tabular-nums">
+                {state.points} point{state.points === 1 ? '' : 's'} left
+              </strong>
+              {!state.actionUsed && state.points > 0 && <span className="tabular-nums"> (+{legsBonus(state.points)} to your action)</span>}
+            </p>
+
+            <div className="grid w-full gap-6 sm:grid-cols-2">
+              <div className="flex flex-col items-center gap-3">
+                <p className="text-center">
+                  <strong>{nameOf(selected)}</strong> · {profile.role}
+                  {selected.freeSteps > 0 && ` · ${selected.freeSteps} free step${selected.freeSteps === 1 ? '' : 's'}`}
+                  <span className="block text-sm text-gray-600 dark:text-gray-400">
+                    {openNet === null ? profile.perk : `The puck can see ${Math.round(openNet * 100)}% of your net from there.`}
+                  </span>
+                </p>
+                <div className="grid grid-cols-3 gap-2">
+                  {COMPASS_LAYOUT.map((direction, index) =>
+                    direction ? (
+                      <button
+                        key={direction}
+                        type="button"
+                        aria-label={`Skate ${DIRECTION_LABELS[direction].name}`}
+                        onClick={() => takeStep(direction)}
+                        disabled={!steps.includes(direction)}
+                        className="h-12 w-12 rounded-lg bg-sky-700 text-xl font-bold text-white disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        {DIRECTION_LABELS[direction].arrow}
+                      </button>
+                    ) : (
+                      <div key={`spacer-${index}`} />
+                    ),
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <p className="font-semibold">Your one action</p>
+                {shot && (
+                  <button type="button" onClick={() => act({ type: 'shoot' })} className={`${BUTTON} bg-red-700`}>
+                    Shoot · {percent(shot)}
+                  </button>
+                )}
+                {checks.map(({ skater, contest }) => (
+                  <button key={skater.id} type="button" onClick={() => act({ type: 'check', skaterId: skater.id })} className={`${BUTTON} bg-red-700`}>
+                    Check with {skater.label} · {percent(contest)}
+                  </button>
+                ))}
+                {passes.length > 0 && (
+                  <div className="grid grid-cols-2 gap-2">
+                    {passes.map(({ skater, contest }) => (
+                      <button
+                        key={skater.id}
+                        type="button"
+                        onClick={() => act({ type: 'pass', targetId: skater.id })}
+                        className={`${BUTTON} bg-sky-700`}
+                      >
+                        Pass {skater.label} · {percent(contest)}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {braceAllowed && (
+                  <button type="button" onClick={() => act({ type: 'brace' })} className={`${BUTTON} bg-slate-600`}>
+                    Take a check · +{BRACE_BONUS} to keep the puck
+                  </button>
+                )}
+                {!hasAction && (
+                  <p className="text-sm text-gray-600 dark:text-gray-400">
+                    {state.actionUsed
+                      ? 'Used this turn. You can still skate.'
+                      : state.points === 0
+                        ? 'No points left to act with.'
+                        : carrier
+                          ? 'Get next to the puck carrier to throw a check.'
+                          : 'Skate over the loose puck to pick it up.'}
+                  </p>
+                )}
+                <button type="button" onClick={() => act({ type: 'end-turn' })} className={`${BUTTON} mt-2 bg-emerald-700`}>
+                  End turn
+                </button>
+              </div>
+            </div>
+          </>
+        )}
       </section>
 
-      <section className="mt-12 grid grid-cols-1 gap-8 sm:grid-cols-2">
+      <section className="mt-10 grid grid-cols-1 gap-8 sm:grid-cols-2">
         <div>
-          <h2 className="mb-3 text-xl font-bold">Roster</h2>
-          <ul className="flex flex-col gap-2">
-            {ROSTER.map((character) => (
-              <li
-                key={character.id}
-                className={`rounded-lg p-3 ${character.color} ${
-                  character.id === state.character.id ? 'ring-2 ring-black dark:ring-white' : ''
-                }`}
-              >
-                <p className="font-semibold">{character.name}</p>
-                <p className="text-sm text-gray-700 dark:text-gray-300">
-                  {character.role} · d{character.dieSides}
-                  {character.id === ACTIVE_CHARACTER_ID ? ' · on the ice' : ''}
-                </p>
-              </li>
-            ))}
+          <h2 className="mb-3 text-xl font-bold">How to play</h2>
+          <ul className="flex list-disc flex-col gap-1 pl-5 text-sm">
+            <li>First to {GOALS_TO_WIN} goals wins. Home attacks right, Away attacks left.</li>
+            <li>Roll a d20 for movement points, shared by your whole team.</li>
+            <li>You get one action a turn: pass, shoot, check, or take a check.</li>
+            <li>The more points you have left when you act, the better your odds.</li>
+            <li>Shots need to come from past the red line. Get the goalie off your angle and the net opens up.</li>
+            <li>Skate over a loose puck to pick it up.</li>
           </ul>
         </div>
 
         <div>
           <h2 className="mb-3 text-xl font-bold">Log</h2>
-          <ul className="flex max-h-64 flex-col-reverse gap-1 overflow-y-auto rounded-lg border border-gray-300 p-3 text-sm dark:border-gray-700">
-            {state.log.map((entry, index) => (
-              <li key={index}>{entry}</li>
-            ))}
+          <ul className="flex max-h-48 flex-col gap-1 overflow-y-auto rounded-lg border border-gray-300 p-3 text-sm dark:border-gray-700">
+            {/* Newest first. Keys come from the original order, which never changes. */}
+            {state.log.map((entry, index) => <li key={index}>{entry}</li>).reverse()}
           </ul>
         </div>
       </section>
+
+      <section className="mt-10">
+        <h2 className="mb-3 text-xl font-bold">Characters</h2>
+        <ul className="grid gap-3 sm:grid-cols-2">
+          {Object.values(PROFILES).map(({ id, name, role, perk, dice }) => (
+            <li key={id} className="rounded-lg border border-gray-300 p-3 dark:border-gray-700">
+              <p className="font-semibold">
+                {name} · {role}
+              </p>
+              <p className="text-sm text-gray-600 dark:text-gray-400">{perk}</p>
+              <p className="mt-1 text-sm tabular-nums">
+                {id === 'goalie'
+                  ? `Save d${dice.save} · Pass d${dice.pass} · Puck control d${dice.handle}`
+                  : `Pass d${dice.pass} · Shoot d${dice.shoot} · Check d${dice.check} · Puck control d${dice.handle}`}
+              </p>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <div className="mt-10 text-center">
+        <button type="button" onClick={() => act({ type: 'new-game' })} className={`${BUTTON} bg-gray-600`}>
+          New game
+        </button>
+      </div>
 
       <footer className="mt-16 pb-8 text-center text-sm text-gray-500 dark:text-gray-400">
         <p>© {new Date().getFullYear()} uymai.net. All rights reserved.</p>

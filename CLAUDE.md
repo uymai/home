@@ -10,7 +10,7 @@ Personal homepage built with Next.js 15, React 19, TypeScript, and Tailwind CSS 
 - **Finaglings** (`/finaglings`) — miscellaneous page
 - **Magic Square** (`/magic-square`) — magic square generator
 - **Warp Protocol** (`/warp-protocol`) — simulation with step-through (Next Pick / Next Round) buttons
-- **Checks and Creases** (`/hockey`) — self-contained hockey mini-game; roll a d20 for movement points and skate a character around a rounded rink
+- **Checks and Creases** (`/hockey`) — self-contained two-player, pass-and-play hockey game; roll a d20 for movement points, then pass, shoot or check. Rules in `engine.ts` (balance constants at the top), geometry in `rink.ts`, dice in `dice.ts`. Must not import from the rest of the site
 - **Discord** (`/discord`) — Discord-related page
 - **Contact** (`/contact`) — contact page
 
