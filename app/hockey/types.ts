@@ -67,6 +67,8 @@ export type ContestReport = {
   success: boolean;
   contest: Contest;
   result: ContestResult;
+  // For a one-timer's shot: the pass that set it up.
+  setup?: ContestReport;
 };
 
 // faceoff -> roll -> skate -> (end turn) -> roll -> skate -> ...
@@ -84,7 +86,7 @@ export type GameState = {
   // This turn's movement: what was rolled, and what is left to spend.
   roll: number | null;
   points: number;
-  // Each turn allows one action (pass, shoot, check or take a check).
+  // Each turn allows one action (pass, shoot, one-timer, check or take a check).
   actionUsed: boolean;
   score: Record<Team, number>;
   winner: Team | null;
@@ -99,6 +101,7 @@ export type GameAction =
   | { type: 'step'; skaterId: string; direction: Direction }
   | { type: 'pass'; targetId: string }
   | { type: 'shoot' }
+  | { type: 'one-timer'; targetId: string }
   | { type: 'check'; skaterId: string }
   | { type: 'brace' }
   | { type: 'end-turn' }

@@ -18,6 +18,8 @@ import {
   legalSteps,
   legsBonus,
   nameOf,
+  oneTimerChance,
+  oneTimerContests,
   opponentOf,
   passContest,
   profileOf,
@@ -27,7 +29,7 @@ import {
   stepTarget,
 } from './engine';
 import { FEET_PER_CELL, RINK_LENGTH_FT, RINK_WIDTH_FT, cellCenterFt, distanceInCells, isInFrontOfGoalLine, openNetFraction } from './rink';
-import { Contest, Direction, GameAction, GameState, Skater, Team } from './types';
+import { Direction, GameAction, GameState, Skater, Team } from './types';
 
 const DIRECTION_LABELS: Record<Direction, { arrow: string; name: string }> = {
   N: { arrow: '↑', name: 'up' },
@@ -71,8 +73,8 @@ type DragState = {
   isDragging: boolean;
 };
 
-function percent(contest: Contest): string {
-  return `${Math.round(contestChance(contest) * 100)}%`;
+function percent(chance: number): string {
+  return `${Math.round(chance * 100)}%`;
 }
 
 // Who to select when the player hasn't picked anyone: their puck carrier, or else their
@@ -183,6 +185,10 @@ export default function HockeyClient() {
   const passes = state.skaters.flatMap((skater) => {
     const contest = passContest(state, skater.id);
     return contest ? [{ skater, contest }] : [];
+  });
+  const oneTimers = state.skaters.flatMap((skater) => {
+    const contests = oneTimerContests(state, skater.id);
+    return contests ? [{ skater, chance: oneTimerChance(contests) }] : [];
   });
   const checks = state.skaters.flatMap((skater) => {
     const contest = checkContest(state, skater.id);
@@ -371,12 +377,22 @@ export default function HockeyClient() {
                 <p className="font-semibold">Your one action</p>
                 {shot && (
                   <button type="button" onClick={() => act({ type: 'shoot' })} className={`${BUTTON} bg-red-700`}>
-                    Shoot · {percent(shot)}
+                    Shoot · {percent(contestChance(shot))}
                   </button>
                 )}
+                {oneTimers.map(({ skater, chance }) => (
+                  <button
+                    key={skater.id}
+                    type="button"
+                    onClick={() => act({ type: 'one-timer', targetId: skater.id })}
+                    className={`${BUTTON} bg-red-700`}
+                  >
+                    One-timer to {skater.label} · {percent(chance)}
+                  </button>
+                ))}
                 {checks.map(({ skater, contest }) => (
                   <button key={skater.id} type="button" onClick={() => act({ type: 'check', skaterId: skater.id })} className={`${BUTTON} bg-red-700`}>
-                    Check with {skater.label} · {percent(contest)}
+                    Check with {skater.label} · {percent(contestChance(contest))}
                   </button>
                 ))}
                 {passes.length > 0 && (
@@ -388,7 +404,7 @@ export default function HockeyClient() {
                         onClick={() => act({ type: 'pass', targetId: skater.id })}
                         className={`${BUTTON} bg-sky-700`}
                       >
-                        Pass {skater.label} · {percent(contest)}
+                        Pass {skater.label} · {percent(contestChance(contest))}
                       </button>
                     ))}
                   </div>
@@ -423,8 +439,12 @@ export default function HockeyClient() {
           <h2 className="mb-3 text-xl font-bold">How to play</h2>
           <ul className="flex list-disc flex-col gap-1 pl-5 text-sm">
             <li>First to {GOALS_TO_WIN} goals wins. Home attacks right, Away attacks left.</li>
-            <li>Roll a d20 for movement points, shared by your whole team.</li>
+            <li>Roll a d20 for movement points. Spend them on as many of your players as you like.</li>
             <li>You get one action a turn: pass, shoot, check, or take a check.</li>
+            <li>
+              A one-timer is a pass and a shot in one action, for a teammate past the red line. The goalie is still set for the passer, so
+              go cross-ice.
+            </li>
             <li>The more points you have left when you act, the better your odds.</li>
             <li>Shots need to come from past the red line. Get the goalie off your angle and the net opens up.</li>
             <li>Skate over a loose puck to pick it up.</li>

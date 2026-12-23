@@ -6,10 +6,11 @@
 // which is what lets engine.test.ts play whole games without a browser.
 //
 // A turn goes: roll a d20 for movement points, spend them skating any of your players,
-// and at some point use your one action (pass, shoot, check, or take a check). Points you
+// and at some point use your one action (pass, shoot, check, take a check, or a one-timer,
+// which is a pass and a shot rolled into one). Points you
 // haven't spent yet are "fresh legs" and make that action more likely to work, so the
 // whole game is a trade between getting closer and acting early.
-import { hashSeed, generateSeed, nextRandom, resolveContest, rollDie } from './dice';
+import { contestChance, generateSeed, hashSeed, nextRandom, resolveContest, rollDie } from './dice';
 import {
   CENTER_COL,
   CENTER_ROW,
@@ -61,6 +62,8 @@ const GOALIE_OPEN_NET = -4;
 const GOALIE_FULL_COVER = 5;
 // Carriers start with a small edge, so an average check is roughly a coin flip.
 const PUCK_CONTROL_BONUS = 3;
+// Extra help for a one-timer shot, on top of the goalie being set for the passer.
+const ONE_TIMER_BONUS = 2;
 // How close to the puck's path (in cells) you must be to get a stick on it.
 const LANE_WIDTH_CELLS = 0.8;
 // Beat the shot by this much and the goalie holds on instead of leaving a rebound.
@@ -281,7 +284,7 @@ export function passContest(state: GameState, targetId: string): Contest | null 
   };
 }
 
-export function shotContest(state: GameState): Contest | null {
+export function shotContest(state: GameState, isOneTimer = false): Contest | null {
   const shooter = carrierOf(state);
   if (
     !canAct(state) ||
@@ -303,7 +306,10 @@ export function shotContest(state: GameState): Contest | null {
       distanceToShotInCells(skater.position, shooter.position, shooter.team) <= LANE_WIDTH_CELLS,
   );
   return {
-    attack: { dice: [20, profileOf(shooter).dice.shoot], modifiers: [freshLegs(state)] },
+    attack: {
+      dice: [20, profileOf(shooter).dice.shoot],
+      modifiers: [freshLegs(state), ...(isOneTimer ? [{ label: 'One-timer', value: ONE_TIMER_BONUS }] : [])],
+    },
     defend: {
       dice: [20, profileOf(goalie).dice.save],
       modifiers: [
@@ -313,6 +319,27 @@ export function shotContest(state: GameState): Contest | null {
       ],
     },
   };
+}
+
+// A one-timer is a pass that the receiver shoots without stopping the puck: two rolls, one
+// action. The shot is worked out as if the pass had already arrived, so the goalie is
+// judged against the receiver's angle while still standing where the passer drew them.
+export type OneTimerContests = { pass: Contest; shot: Contest };
+
+export function oneTimerContests(state: GameState, targetId: string): OneTimerContests | null {
+  const pass = passContest(state, targetId);
+  const target = skaterById(state, targetId);
+  if (!pass || !target) {
+    return null;
+  }
+  // The pass costs a point, so the shot gets slightly less from fresh legs. If that was the
+  // last point there is nothing left to shoot with and shotContest says no.
+  const shot = shotContest({ ...state, points: state.points - 1, puck: givePuckTo(target) }, true);
+  return shot && { pass, shot };
+}
+
+export function oneTimerChance({ pass, shot }: OneTimerContests): number {
+  return contestChance(pass) * contestChance(shot);
 }
 
 export function checkContest(state: GameState, skaterId: string): Contest | null {
@@ -403,8 +430,8 @@ function applyPass(state: GameState, targetId: string): GameState {
   return { ...knockLoose(rolled, target.position, 2), ...report('pass', `${nameOf(passer)}'s pass misses. Loose puck!`) };
 }
 
-function applyShot(state: GameState): GameState {
-  const contest = shotContest(state);
+function applyShot(state: GameState, isOneTimer = false): GameState {
+  const contest = shotContest(state, isOneTimer);
   const shooter = carrierOf(state);
   if (!contest || !shooter) {
     return state;
@@ -415,7 +442,7 @@ function applyShot(state: GameState): GameState {
     const won = score[shooter.team] >= GOALS_TO_WIN;
     return {
       ...rolled,
-      ...report('shot', `${nameOf(shooter)} scores!`),
+      ...report('shot', isOneTimer ? `${nameOf(shooter)} scores on the one-timer!` : `${nameOf(shooter)} scores!`),
       score,
       phase: won ? 'game-over' : 'faceoff',
       winner: won ? shooter.team : null,
@@ -433,6 +460,19 @@ function applyShot(state: GameState): GameState {
   }
   // The turn carries on, so an attacker with movement left can still reach the rebound.
   return { ...knockLoose(rolled, goalie.position, 3), ...report('shot', `${nameOf(goalie)} makes the save. Rebound!`) };
+}
+
+function applyOneTimer(state: GameState, targetId: string): GameState {
+  if (!oneTimerContests(state, targetId)) {
+    return state;
+  }
+  const passed = applyPass(state, targetId);
+  if (!passed.lastContest?.success) {
+    return passed;
+  }
+  // The pass used up the turn's action; hand it back just long enough to take the shot.
+  const shot = applyShot({ ...passed, actionUsed: false }, true);
+  return { ...shot, lastContest: shot.lastContest && { ...shot.lastContest, setup: passed.lastContest } };
 }
 
 function applyCheck(state: GameState, skaterId: string): GameState {
@@ -545,6 +585,8 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
       return applyPass(state, action.targetId);
     case 'shoot':
       return applyShot(state);
+    case 'one-timer':
+      return applyOneTimer(state, action.targetId);
     case 'check':
       return applyCheck(state, action.skaterId);
     case 'brace':

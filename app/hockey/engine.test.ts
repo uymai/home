@@ -9,6 +9,8 @@ import {
   createInitialState,
   legsBonus,
   legalSteps,
+  oneTimerChance,
+  oneTimerContests,
   passContest,
   profileOf,
   reduceGameState,
@@ -141,6 +143,16 @@ describe('skating', () => {
     }
     state = reduceGameState(state, { type: 'step', skaterId: 'home-lw', direction: 'W' });
     expect(state.points).toBe(4);
+  });
+
+  it('lets one roll move as many different players as you like', () => {
+    let state = board({ points: 4 });
+    const before = state;
+    for (const skaterId of ['home-ld', 'home-rd', 'home-g']) {
+      state = reduceGameState(state, { type: 'step', skaterId, direction: 'E' });
+      expect(find(state, skaterId).position.col).toBe(find(before, skaterId).position.col + 1);
+    }
+    expect(state.points).toBe(1);
   });
 
   it('charges defensemen double past the red line, and only them', () => {
@@ -365,6 +377,70 @@ describe('shooting', () => {
   });
 });
 
+describe('one-timers', () => {
+  // Center has the puck out wide with the goalie squared up to them; the winger is alone
+  // on the far side.
+  const setup: Setup = {
+    carrier: 'home-c',
+    points: 10,
+    at: { 'home-c': { col: 34, row: 4 }, 'home-lw': { col: 34, row: 12 }, 'away-g': { col: 37, row: 7 } },
+  };
+  const oneTimer: GameAction = { type: 'one-timer', targetId: 'home-lw' };
+
+  it('needs a receiver who could shoot, a point for the pass and a point for the shot', () => {
+    expect(oneTimerContests(board(setup), 'home-lw')).not.toBeNull();
+    expect(oneTimerContests(board({ ...setup, points: 1 }), 'home-lw')).toBeNull();
+    expect(oneTimerContests(board({ ...setup, actionUsed: true }), 'home-lw')).toBeNull();
+    expect(oneTimerContests(board(setup), 'home-ld')).toBeNull();
+    expect(oneTimerContests(board(setup), 'home-g')).toBeNull();
+    expect(oneTimerContests(board(setup), 'away-c')).toBeNull();
+  });
+
+  it('is judged on the goalie being set for the passer, not the shooter', () => {
+    const state = board(setup);
+    const position = (contest: { defend: { modifiers: { label: string; value: number }[] } }) =>
+      contest.defend.modifiers.find((modifier) => modifier.label === 'Goalie position')!.value;
+    expect(position(oneTimerContests(state, 'home-lw')!.shot)).toBeLessThan(position(shotContest(state)!));
+  });
+
+  it('shows the odds of the pass and the shot both coming off', () => {
+    const contests = oneTimerContests(board(setup), 'home-lw')!;
+    expect(oneTimerChance(contests)).toBeCloseTo(contestChance(contests.pass) * contestChance(contests.shot), 10);
+  });
+
+  it('rolls exactly the contests it advertised', () => {
+    const state = board(setup);
+    const contests = oneTimerContests(state, 'home-lw')!;
+    const next = untilOutcome(setup, oneTimer, (after) => after.lastContest!.kind === 'shot');
+    expect(next.lastContest!.setup!.contest).toEqual(contests.pass);
+    expect(next.lastContest!.contest).toEqual(contests.shot);
+  });
+
+  it('scores, or is saved, as the one action of the turn', () => {
+    const goal = untilOutcome(setup, oneTimer, (next) => next.score.home === 1);
+    expect(goal.phase).toBe('faceoff');
+    const saved = untilOutcome(setup, oneTimer, (next) => next.lastContest!.kind === 'shot' && !next.lastContest!.success);
+    expect(saved.points).toBe(8);
+    expect(saved.actionUsed).toBe(true);
+    expectSaneBoard(saved);
+  });
+
+  it('never gets to the shot if the pass fails', () => {
+    const missed = untilOutcome(setup, oneTimer, (next) => next.lastContest!.kind === 'pass');
+    expect(missed.lastContest!.success).toBe(false);
+    expect(missed.puck.carrierId).not.toBe('home-lw');
+    expect(missed.points).toBe(9);
+    expect(missed.actionUsed).toBe(true);
+    expect(missed.score.home).toBe(0);
+  });
+
+  it('does not open the door to an ordinary pass and then a shot', () => {
+    const passed = untilOutcome(setup, { type: 'pass', targetId: 'home-lw' }, (next) => next.lastContest!.success);
+    expect(shotContest(passed)).toBeNull();
+    expect(reduceGameState(passed, { type: 'shoot' })).toBe(passed);
+  });
+});
+
 describe('ending a turn', () => {
   it('hands over to the other team with a clean slate', () => {
     const tired = reduceGameState(board({ points: 6, actionUsed: true }), { type: 'step', skaterId: 'home-lw', direction: 'W' });
@@ -392,10 +468,11 @@ describe('whole games', () => {
         const skater = mine[pick(mine.length)];
         const steps = legalSteps(state, skater.id);
         const before = state;
-        const choice = pick(12);
+        const choice = pick(13);
         if (choice === 0) state = reduceGameState(state, { type: 'shoot' });
         else if (choice === 1) state = reduceGameState(state, { type: 'check', skaterId: skater.id });
         else if (choice === 2) state = reduceGameState(state, { type: 'pass', targetId: skater.id });
+        else if (choice === 3) state = reduceGameState(state, { type: 'one-timer', targetId: skater.id });
         else if (steps.length > 0) state = reduceGameState(state, { type: 'step', skaterId: skater.id, direction: steps[pick(steps.length)] });
         if (state === before && state.points === 0) state = reduceGameState(state, { type: 'end-turn' });
       }
