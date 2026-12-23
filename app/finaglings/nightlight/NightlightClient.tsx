@@ -281,7 +281,7 @@ export default function NightlightClient() {
 
             {/* Back link */}
             <Link
-              href="/finaglings"
+              href="/finaglings/odds-and-ends"
               style={{
                 textAlign: 'center', color: 'rgba(255,255,255,0.4)',
                 fontSize: 14, textDecoration: 'none',
