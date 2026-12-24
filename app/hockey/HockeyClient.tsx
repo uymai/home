@@ -29,7 +29,7 @@ import {
   stepTarget,
 } from './engine';
 import { FEET_PER_CELL, RINK_LENGTH_FT, RINK_WIDTH_FT, cellCenterFt, distanceInCells, isInFrontOfGoalLine, openNetFraction } from './rink';
-import { Direction, GameAction, GameState, Skater, Team } from './types';
+import { Contest, Direction, GameAction, GameState, Skater, Team } from './types';
 
 const DIRECTION_LABELS: Record<Direction, { arrow: string; name: string }> = {
   N: { arrow: '↑', name: 'up' },
@@ -72,6 +72,26 @@ type DragState = {
   scrollTop: number;
   isDragging: boolean;
 };
+
+// These don't depend on where anyone is standing, so they'd be noise on the buttons.
+const NOT_ABOUT_POSITION = ['Fresh legs', 'Base', 'Puck control', 'Shooter'];
+
+// Why these odds: each modifier from the acting player's side, so minus is always bad.
+function reasons({ attack, defend }: Contest): string {
+  return [...attack.modifiers, ...defend.modifiers.map(({ label, value }) => ({ label, value: -value }))]
+    .filter(({ label, value }) => value !== 0 && !NOT_ABOUT_POSITION.includes(label))
+    .map(({ label, value }) => `${label} ${value > 0 ? '+' : '−'}${Math.abs(value)}`)
+    .join(', ');
+}
+
+function ActionButton({ label, chance, why, color, onClick }: { label: string; chance: number; why: string; color: string; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className={`${BUTTON} ${color}`}>
+      {label} · {percent(chance)}
+      {why && <span className="block text-xs font-normal">{why}</span>}
+    </button>
+  );
+}
 
 function percent(chance: number): string {
   return `${Math.round(chance * 100)}%`;
@@ -188,7 +208,7 @@ export default function HockeyClient() {
   });
   const oneTimers = state.skaters.flatMap((skater) => {
     const contests = oneTimerContests(state, skater.id);
-    return contests ? [{ skater, chance: oneTimerChance(contests) }] : [];
+    return contests ? [{ skater, contests }] : [];
   });
   const checks = state.skaters.flatMap((skater) => {
     const contest = checkContest(state, skater.id);
@@ -376,36 +396,39 @@ export default function HockeyClient() {
               <div className="flex flex-col gap-2">
                 <p className="font-semibold">Your one action</p>
                 {shot && (
-                  <button type="button" onClick={() => act({ type: 'shoot' })} className={`${BUTTON} bg-red-700`}>
-                    Shoot · {percent(contestChance(shot))}
-                  </button>
+                  <ActionButton label="Shoot" chance={contestChance(shot)} why={reasons(shot)} color="bg-red-700" onClick={() => act({ type: 'shoot' })} />
                 )}
-                {oneTimers.map(({ skater, chance }) => (
-                  <button
+                {oneTimers.map(({ skater, contests }) => (
+                  <ActionButton
                     key={skater.id}
-                    type="button"
+                    label={`One-timer to ${skater.label}`}
+                    chance={oneTimerChance(contests)}
+                    why={`Shot: ${reasons(contests.shot)}`}
+                    color="bg-red-700"
                     onClick={() => act({ type: 'one-timer', targetId: skater.id })}
-                    className={`${BUTTON} bg-red-700`}
-                  >
-                    One-timer to {skater.label} · {percent(chance)}
-                  </button>
+                  />
                 ))}
                 {checks.map(({ skater, contest }) => (
-                  <button key={skater.id} type="button" onClick={() => act({ type: 'check', skaterId: skater.id })} className={`${BUTTON} bg-red-700`}>
-                    Check with {skater.label} · {percent(contestChance(contest))}
-                  </button>
+                  <ActionButton
+                    key={skater.id}
+                    label={`Check with ${skater.label}`}
+                    chance={contestChance(contest)}
+                    why={reasons(contest)}
+                    color="bg-red-700"
+                    onClick={() => act({ type: 'check', skaterId: skater.id })}
+                  />
                 ))}
                 {passes.length > 0 && (
                   <div className="grid grid-cols-2 gap-2">
                     {passes.map(({ skater, contest }) => (
-                      <button
+                      <ActionButton
                         key={skater.id}
-                        type="button"
+                        label={`Pass ${skater.label}`}
+                        chance={contestChance(contest)}
+                        why={reasons(contest)}
+                        color="bg-sky-700"
                         onClick={() => act({ type: 'pass', targetId: skater.id })}
-                        className={`${BUTTON} bg-sky-700`}
-                      >
-                        Pass {skater.label} · {percent(contestChance(contest))}
-                      </button>
+                      />
                     ))}
                   </div>
                 )}
@@ -446,7 +469,9 @@ export default function HockeyClient() {
               go cross-ice.
             </li>
             <li>The more points you have left when you act, the better your odds.</li>
-            <li>Shots need to come from past the red line. Get the goalie off your angle and the net opens up.</li>
+            <li>Shots need to come from past the red line. Closer and straighter is better, with the goalie off your angle and nobody on you.</li>
+            <li>Passes suffer when you are pressured, your target is covered, or someone is in the lane.</li>
+            <li>Check from between the carrier and the net, not from behind. Teammates closing in and the boards both help.</li>
             <li>Skate over a loose puck to pick it up.</li>
           </ul>
         </div>

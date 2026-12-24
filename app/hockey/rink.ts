@@ -182,6 +182,29 @@ export function distanceToShotInCells(point: Position, from: Position, team: Tea
   return distanceToSegmentFt(cellCenterFt(point), cellCenterFt(from), targetGoalFt(team)) / FEET_PER_CELL;
 }
 
+// How far off to the side of the net a shooter is, in radians: 0 is straight out in front,
+// a quarter turn is level with the goal line.
+export function shotAngle(from: Position, team: Team): number {
+  const point = cellCenterFt(from);
+  const goal = targetGoalFt(team);
+  return Math.atan2(Math.abs(goal.y - point.y), Math.abs(goal.x - point.x));
+}
+
+// Where `other` stands around `carrier`, compared with the net the carrier is attacking:
+// 1 = directly between them and the net, 0 = level with them, -1 = directly behind.
+export function goalSideness(other: Position, carrier: Position, carrierTeam: Team): number {
+  const from = cellCenterFt(carrier);
+  const goal = targetGoalFt(carrierTeam);
+  const toGoal = { x: goal.x - from.x, y: goal.y - from.y };
+  const toOther = { x: (other.col - carrier.col) * FEET_PER_CELL, y: (other.row - carrier.row) * FEET_PER_CELL };
+  // The dot product of two directions is the cosine of the angle between them.
+  return (toGoal.x * toOther.x + toGoal.y * toOther.y) / (Math.hypot(toGoal.x, toGoal.y) * Math.hypot(toOther.x, toOther.y));
+}
+
+export function isAgainstBoards({ col, row }: Position): boolean {
+  return !isPlayableCell(col - 1, row) || !isPlayableCell(col + 1, row) || !isPlayableCell(col, row - 1) || !isPlayableCell(col, row + 1);
+}
+
 // How much room a goalie takes up, as a radius seen from above.
 const GOALIE_RADIUS_FT = 2.2;
 

@@ -23,13 +23,16 @@ import {
   distanceToGoalInCells,
   distanceToPathInCells,
   distanceToShotInCells,
+  goalSideness,
   isAdjacent,
+  isAgainstBoards,
   isInAttackingHalf,
   isInCrease,
   isInFrontOfGoalLine,
   isNetCell,
   isPlayableCell,
   openNetFraction,
+  shotAngle,
 } from './rink';
 import {
   Contest,
@@ -37,6 +40,7 @@ import {
   Direction,
   GameAction,
   GameState,
+  Modifier,
   Position,
   Profile,
   ProfileId,
@@ -55,13 +59,29 @@ const POINTS_PER_LEGS_BONUS = 2;
 const PASS_BASE_TARGET = 8;
 const PASS_CELLS_PER_PENALTY = 2;
 const PASS_LANE_PENALTY = 4;
-const SHOT_CELLS_PER_PENALTY = 3;
+// Distance has to cost more than the fresh legs spent closing it (1 per POINTS_PER_LEGS_BONUS
+// steps), or the best shot would always be from as far out as possible.
+const SHOT_CELLS_PER_PENALTY = 1;
+// Any closer than this and distance no longer matters.
+const SHOT_POINT_BLANK_CELLS = 4;
 const SHOT_BLOCK_PENALTY = 3;
 // Goalie position slides between these: net wide open, to net completely covered.
 const GOALIE_OPEN_NET = -4;
 const GOALIE_FULL_COVER = 5;
 // Carriers start with a small edge, so an average check is roughly a coin flip.
 const PUCK_CONTROL_BONUS = 3;
+// Shooters get one too, so a clean look from in close is better than even.
+const SHOOTER_BONUS = 4;
+// Shooting from level with the goal line, where there is almost no net to see.
+const SHARP_ANGLE_PENALTY = 8;
+// Per opponent right beside the shooter, the passer, or the player being passed to.
+const PRESSURE_PENALTY = 2;
+// Checking: from in front of the carrier, from behind them, per teammate also closing in,
+// and with the carrier pinned against the boards.
+const GOAL_SIDE_BONUS = 2;
+const FROM_BEHIND_PENALTY = -3;
+const SUPPORT_BONUS = 2;
+const BOARDS_BONUS = 2;
 // Extra help for a one-timer shot, on top of the goalie being set for the passer.
 const ONE_TIMER_BONUS = 2;
 // How close to the puck's path (in cells) you must be to get a stick on it.
@@ -264,12 +284,25 @@ function interceptors(state: GameState, from: Skater, to: Skater): Skater[] {
     .sort((a, b) => distanceInCells(a.position, from.position) - distanceInCells(b.position, from.position));
 }
 
+// Opponents right beside a player. Goalies don't count (they are busy), and neither does
+// anyone in `alreadyCounted`, so one defender is never charged for twice.
+function pressureOn(state: GameState, skater: Skater, alreadyCounted: Skater[]): number {
+  return state.skaters.filter(
+    (other) =>
+      other.team !== skater.team &&
+      other.profileId !== 'goalie' &&
+      !alreadyCounted.includes(other) &&
+      isAdjacent(other.position, skater.position),
+  ).length;
+}
+
 export function passContest(state: GameState, targetId: string): Contest | null {
   const passer = carrierOf(state);
   const target = skaterById(state, targetId);
   if (!canAct(state) || !passer || !target || passer.team !== state.turn || target.team !== passer.team || target.id === passer.id) {
     return null;
   }
+  const inLane = interceptors(state, passer, target);
   return {
     attack: { dice: [20, profileOf(passer).dice.pass], modifiers: [freshLegs(state)] },
     // Nobody rolls against a pass; it just has to beat a difficulty number.
@@ -278,7 +311,9 @@ export function passContest(state: GameState, targetId: string): Contest | null 
       modifiers: [
         { label: 'Base', value: PASS_BASE_TARGET },
         { label: 'Distance', value: Math.floor(distanceInCells(passer.position, target.position) / PASS_CELLS_PER_PENALTY) },
-        { label: 'Players in lane', value: interceptors(state, passer, target).length * PASS_LANE_PENALTY },
+        { label: 'Players in lane', value: inLane.length * PASS_LANE_PENALTY },
+        { label: 'Pressure', value: pressureOn(state, passer, inLane) * PRESSURE_PENALTY },
+        { label: 'Receiver covered', value: pressureOn(state, target, inLane) * PRESSURE_PENALTY },
       ],
     },
   };
@@ -298,6 +333,8 @@ export function shotContest(state: GameState, isOneTimer = false): Contest | nul
   }
   const goalie = goalieOf(state, opponentOf(shooter.team));
   const covered = 1 - openNetFraction(shooter.position, goalie.position, shooter.team);
+  const cellsOut = distanceToGoalInCells(shooter.position, shooter.team) - SHOT_POINT_BLANK_CELLS;
+  const distancePenalty = Math.floor(Math.max(0, cellsOut) / SHOT_CELLS_PER_PENALTY);
   // The goalie is left out because their positioning is already scored by `covered`.
   const blockers = state.skaters.filter(
     (skater) =>
@@ -308,14 +345,22 @@ export function shotContest(state: GameState, isOneTimer = false): Contest | nul
   return {
     attack: {
       dice: [20, profileOf(shooter).dice.shoot],
-      modifiers: [freshLegs(state), ...(isOneTimer ? [{ label: 'One-timer', value: ONE_TIMER_BONUS }] : [])],
+      modifiers: [
+        freshLegs(state),
+        { label: 'Shooter', value: SHOOTER_BONUS },
+        ...(isOneTimer ? [{ label: 'One-timer', value: ONE_TIMER_BONUS }] : []),
+      ],
     },
     defend: {
       dice: [20, profileOf(goalie).dice.save],
       modifiers: [
         { label: 'Goalie position', value: Math.round(GOALIE_OPEN_NET + covered * (GOALIE_FULL_COVER - GOALIE_OPEN_NET)) },
-        { label: 'Distance', value: Math.floor(distanceToGoalInCells(shooter.position, shooter.team) / SHOT_CELLS_PER_PENALTY) },
+        { label: 'Distance', value: distancePenalty },
+        // 1 - cosine is how much the net appears to shrink from the side: hardly at all at
+        // first, then very quickly as you approach the goal line.
+        { label: 'Sharp angle', value: Math.round((1 - Math.cos(shotAngle(shooter.position, shooter.team))) * SHARP_ANGLE_PENALTY) },
         { label: 'Bodies in lane', value: blockers.length * SHOT_BLOCK_PENALTY },
+        { label: 'Pressure', value: pressureOn(state, shooter, blockers) * PRESSURE_PENALTY },
       ],
     },
   };
@@ -342,6 +387,23 @@ export function oneTimerChance({ pass, shot }: OneTimerContests): number {
   return contestChance(pass) * contestChance(shot);
 }
 
+// Where the checker is coming from matters as much as how fresh they are.
+function checkPosition(state: GameState, checker: Skater, carrier: Skater): Modifier[] {
+  const sideness = goalSideness(checker.position, carrier.position, carrier.team);
+  // 0.5 is 60 degrees either side of the direct line to the net, or of directly behind.
+  const goalSide = sideness >= 0.5;
+  const behind = sideness <= -0.5;
+  const support = state.skaters.filter(
+    (skater) => skater.team === checker.team && skater.id !== checker.id && isAdjacent(skater.position, carrier.position),
+  ).length;
+  return [
+    ...(goalSide ? [{ label: 'Goal side', value: GOAL_SIDE_BONUS }] : []),
+    ...(behind ? [{ label: 'From behind', value: FROM_BEHIND_PENALTY }] : []),
+    { label: 'Support', value: support * SUPPORT_BONUS },
+    ...(isAgainstBoards(carrier.position) ? [{ label: 'Against the boards', value: BOARDS_BONUS }] : []),
+  ];
+}
+
 export function checkContest(state: GameState, skaterId: string): Contest | null {
   const checker = skaterById(state, skaterId);
   const carrier = carrierOf(state);
@@ -357,7 +419,7 @@ export function checkContest(state: GameState, skaterId: string): Contest | null
     return null;
   }
   return {
-    attack: { dice: [20, profileOf(checker).dice.check], modifiers: [freshLegs(state)] },
+    attack: { dice: [20, profileOf(checker).dice.check], modifiers: [freshLegs(state), ...checkPosition(state, checker, carrier)] },
     defend: {
       dice: [20, profileOf(carrier).dice.handle],
       modifiers: [

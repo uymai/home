@@ -19,7 +19,7 @@ import {
 } from './engine';
 import { contestChance } from './dice';
 import { isInCrease, isNetCell, isPlayableCell } from './rink';
-import { GameAction, GameState, Position, Team } from './types';
+import { Contest, GameAction, GameState, Position, Team } from './types';
 
 // --- Helpers: build an exact board position instead of hunting for a lucky seed -------
 type Setup = {
@@ -374,6 +374,130 @@ describe('shooting', () => {
     expect(won!.winner).toBe('home');
     expect(reduceGameState(won!, { type: 'drop-puck' })).toBe(won);
     expect(reduceGameState(won!, { type: 'new-game' }).score).toEqual({ home: 0, away: 0 });
+  });
+});
+
+describe('position', () => {
+  // Every other skater is parked out of the way, so only the players a test names matter.
+  const parked: Record<string, Position> = {
+    'home-lw': { col: 10, row: 1 },
+    'home-rw': { col: 10, row: 15 },
+    'away-c': { col: 14, row: 1 },
+    'away-lw': { col: 12, row: 1 },
+    'away-rw': { col: 12, row: 15 },
+    'away-ld': { col: 14, row: 15 },
+    'away-rd': { col: 16, row: 15 },
+  };
+  const modifier = (contest: Contest | null, label: string) =>
+    [...contest!.attack.modifiers, ...contest!.defend.modifiers].find((entry) => entry.label === label)?.value ?? 0;
+
+  describe('of a shooter', () => {
+    const shot = (at: Record<string, Position>) => shotContest(board({ carrier: 'home-c', at: { ...parked, ...at } }));
+
+    it('gets worse as the angle to the net gets sharper, on either side', () => {
+      // All about six cells from the net, swinging round from the slot to the goal line.
+      const angles = [{ col: 33, row: 8 }, { col: 34, row: 4 }, { col: 37, row: 2 }].map((cell) => modifier(shot({ 'home-c': cell }), 'Sharp angle'));
+      expect(angles[0]).toBe(0);
+      expect(angles[1]).toBeGreaterThan(angles[0]);
+      expect(angles[2]).toBeGreaterThan(angles[1]);
+      expect(modifier(shot({ 'home-c': { col: 37, row: 14 } }), 'Sharp angle')).toBe(angles[2]);
+    });
+
+    it('makes the slot a better place to shoot from than the same distance out wide', () => {
+      expect(contestChance(shot({ 'home-c': { col: 33, row: 8 } })!)).toBeGreaterThan(contestChance(shot({ 'home-c': { col: 37, row: 2 } })!));
+    });
+
+    it('is worth skating closer for, even though each step costs fresh legs', () => {
+      for (const roll of [10, 15, 20]) {
+        const chances: number[] = [];
+        let state = board({
+          carrier: 'home-lw',
+          points: roll,
+          at: { ...parked, 'home-c': { col: 10, row: 3 }, 'home-lw': { col: 21, row: 8 } },
+        });
+        // Stop at the edge of the slot, or when there is only a point left to shoot with.
+        while (state.points > 1 && find(state, 'home-lw').position.col < 34) {
+          chances.push(contestChance(shotContest(state)!));
+          state = reduceGameState(state, { type: 'step', skaterId: 'home-lw', direction: 'E' });
+        }
+        for (let i = 1; i < chances.length; i += 1) {
+          expect(chances[i], `roll ${roll}, step ${i}`).toBeGreaterThanOrEqual(chances[i - 1]);
+        }
+        expect(chances.at(-1)! - chances[0], `roll ${roll}`).toBeGreaterThan(0.08);
+      }
+    });
+
+    it('is hurt by each opponent right beside them, but the goalie does not count', () => {
+      const shooter = { 'home-c': { col: 33, row: 8 } };
+      const alone = modifier(shot(shooter), 'Pressure');
+      const one = modifier(shot({ ...shooter, 'away-ld': { col: 33, row: 7 } }), 'Pressure');
+      const two = modifier(shot({ ...shooter, 'away-ld': { col: 33, row: 7 }, 'away-rd': { col: 33, row: 9 } }), 'Pressure');
+      expect(alone).toBe(0);
+      expect(one).toBeGreaterThan(0);
+      expect(two).toBe(one * 2);
+      expect(modifier(shot({ 'home-c': { col: 36, row: 8 }, 'away-g': { col: 37, row: 8 } }), 'Pressure')).toBe(0);
+    });
+
+    it('counts a defender in the shooting lane once, as a body and not as pressure too', () => {
+      const blocked = shot({ 'home-c': { col: 33, row: 8 }, 'away-ld': { col: 34, row: 8 } });
+      expect(modifier(blocked, 'Bodies in lane')).toBeGreaterThan(0);
+      expect(modifier(blocked, 'Pressure')).toBe(0);
+    });
+  });
+
+  describe('of a passer and receiver', () => {
+    const pass = (at: Record<string, Position>) =>
+      passContest(board({ carrier: 'home-c', at: { ...parked, 'home-c': { col: 22, row: 8 }, 'home-lw': { col: 28, row: 8 }, ...at } }), 'home-lw');
+
+    it('hurts when the passer is pressured or the receiver is covered', () => {
+      expect(modifier(pass({}), 'Pressure')).toBe(0);
+      expect(modifier(pass({}), 'Receiver covered')).toBe(0);
+      expect(modifier(pass({ 'away-c': { col: 21, row: 7 } }), 'Pressure')).toBeGreaterThan(0);
+      expect(modifier(pass({ 'away-c': { col: 29, row: 7 } }), 'Receiver covered')).toBeGreaterThan(0);
+    });
+
+    it('counts a defender in the passing lane only once', () => {
+      const inLane = pass({ 'away-c': { col: 23, row: 8 } });
+      expect(modifier(inLane, 'Players in lane')).toBeGreaterThan(0);
+      expect(modifier(inLane, 'Pressure')).toBe(0);
+    });
+  });
+
+  describe('of a checker', () => {
+    // Away carries the puck and attacks the left-hand net, so "goal-side" is to their left.
+    const check = (at: Record<string, Position>) =>
+      checkContest(board({ carrier: 'away-c', at: { ...parked, 'away-c': { col: 25, row: 8 }, ...at } }), 'home-c');
+
+    it('is best between the carrier and the net, and worst chasing from behind', () => {
+      const goalSide = check({ 'home-c': { col: 24, row: 8 } });
+      const beside = check({ 'home-c': { col: 25, row: 7 } });
+      const behind = check({ 'home-c': { col: 26, row: 8 } });
+      expect(contestChance(goalSide!)).toBeGreaterThan(contestChance(beside!));
+      expect(contestChance(beside!)).toBeGreaterThan(contestChance(behind!));
+      expect(modifier(goalSide, 'Goal side')).toBeGreaterThan(0);
+      expect(modifier(behind, 'From behind')).toBeLessThan(0);
+    });
+
+    it('mirrors for the other team', () => {
+      const away = (col: number) =>
+        checkContest(
+          board({ turn: 'away', carrier: 'home-c', at: { ...parked, 'home-c': { col: 25, row: 8 }, 'away-c': { col, row: 8 } } }),
+          'away-c',
+        );
+      expect(modifier(away(26), 'Goal side')).toBeGreaterThan(0);
+      expect(modifier(away(24), 'From behind')).toBeLessThan(0);
+    });
+
+    it('is helped by teammates closing in on the same carrier', () => {
+      const checker = { 'home-c': { col: 24, row: 8 } };
+      expect(modifier(check(checker), 'Support')).toBe(0);
+      expect(modifier(check({ ...checker, 'home-lw': { col: 25, row: 7 } }), 'Support')).toBeGreaterThan(0);
+    });
+
+    it('is easier when the carrier is up against the boards', () => {
+      expect(modifier(check({ 'home-c': { col: 24, row: 8 } }), 'Against the boards')).toBe(0);
+      expect(modifier(check({ 'away-c': { col: 25, row: 0 }, 'home-c': { col: 24, row: 0 } }), 'Against the boards')).toBeGreaterThan(0);
+    });
   });
 });
 
