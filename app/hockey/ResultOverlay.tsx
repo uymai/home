@@ -1,0 +1,115 @@
+import { useEffect, useState } from 'react';
+import DiceReport from './DiceReport';
+import styles from './hockey.module.css';
+import { TEAM_BACKGROUND } from './teamStyles';
+import { ContestReport, ContestSide, DieRoll, Team } from './types';
+
+// Long enough to feel like a roll, short enough not to be waiting around.
+const TUMBLE_MS = 900;
+
+const WORDS: Record<ContestReport['kind'], { suspense: string; attacker: string; defender: string }> = {
+  pass: { suspense: 'The pass is away…', attacker: 'Passer', defender: 'Needs' },
+  check: { suspense: 'Here comes the check…', attacker: 'Checker', defender: 'Carrier' },
+  shot: { suspense: 'Shot on net…', attacker: 'Shooter', defender: 'Goalie' },
+};
+
+function DiceRow({ name, side, rolls, total, revealed }: { name: string; side: ContestSide; rolls: DieRoll[]; total: number; revealed: boolean }) {
+  const bonus = side.modifiers.reduce((sum, { value }) => sum + value, 0);
+  return (
+    <div className="flex items-center justify-center gap-2">
+      <span className="w-16 text-right text-sm font-semibold">{name}</span>
+      {rolls.map((roll, index) => (
+        <span
+          key={index}
+          className={`flex h-11 w-11 items-center justify-center rounded-lg border-2 border-current text-xl font-bold tabular-nums ${revealed ? '' : styles.tumble}`}
+        >
+          {revealed ? roll.value : '?'}
+        </span>
+      ))}
+      <span className="w-20 text-left tabular-nums">
+        {revealed && (
+          <>
+            {rolls.length > 0 && `${bonus < 0 ? '−' : '+'}${Math.abs(bonus)} = `}
+            <strong className="text-xl">{total}</strong>
+          </>
+        )}
+      </span>
+    </div>
+  );
+}
+
+type Props = {
+  report: ContestReport;
+  // Set only when this contest was a goal.
+  goal: { team: Team; score: Record<Team, number>; isWinner: boolean } | null;
+  onContinue: () => void;
+};
+
+// The big moment after a pass, check or shot: the dice tumble, then the result lands. Passes
+// and checks cover the ice and controls. Shots take the whole screen, which also keeps the scoreboard
+// from giving the ending away. Give it a new `key` for each contest so the dice roll again.
+export default function ResultOverlay({ report, goal, onContinue }: Props) {
+  const [revealed, setRevealed] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setRevealed(true), TUMBLE_MS);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const { result, contest } = report;
+  const words = WORDS[report.kind];
+  const natural = result.attackRolls[0].value;
+  const isShot = report.kind === 'shot';
+  const celebrate = revealed && goal !== null;
+
+  return (
+    <div
+      // Tapping anywhere works: first to skip the tumble, then to move on.
+      onClick={() => (revealed ? onContinue() : setRevealed(true))}
+      className={`${isShot ? 'fixed z-50' : 'absolute z-10 rounded-2xl'} inset-0 flex cursor-pointer overflow-y-auto p-4 text-center ${
+        celebrate ? `${TEAM_BACKGROUND[goal.team]} text-white` : 'bg-white text-gray-900 dark:bg-slate-950 dark:text-gray-100'
+      }`}
+    >
+      {celebrate && <div aria-hidden className={`pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-red-500 to-transparent opacity-40 ${styles.goalLight}`} />}
+
+      {/* m-auto centers this, and still lets you scroll to the top if it doesn't fit. */}
+      <div className="m-auto flex flex-col items-center gap-3">
+        <div role="status" className="relative">
+          {report.setup && <p className="text-lg">{report.setup.headline}</p>}
+          {!revealed && <p className="text-2xl font-bold">{words.suspense}</p>}
+          {celebrate && <p className={`text-7xl font-black tracking-tight sm:text-9xl ${styles.pop}`}>GOAL!</p>}
+          {revealed && <p className={`text-2xl font-bold ${celebrate ? '' : styles.pop}`}>{report.headline}</p>}
+          {celebrate && (
+            <p className="mt-2 text-3xl font-bold tabular-nums">
+              Home {goal.score.home} – {goal.score.away} Away
+            </p>
+          )}
+          {celebrate && goal.isWinner && <p className="mt-2 text-3xl font-black">{goal.team === 'home' ? 'Home' : 'Away'} wins the game!</p>}
+        </div>
+
+        <div className="relative flex flex-col gap-2">
+          <DiceRow name={words.attacker} side={contest.attack} rolls={result.attackRolls} total={result.attackTotal} revealed={revealed} />
+          <DiceRow name={words.defender} side={contest.defend} rolls={result.defendRolls} total={result.defendTotal} revealed={revealed} />
+        </div>
+
+        {revealed && (
+          <>
+            {natural === 20 && <p className="relative font-semibold">Natural 20: always works!</p>}
+            {natural === 1 && <p className="relative font-semibold">Natural 1: always fails.</p>}
+            {natural > 1 && natural < 20 && result.attackTotal === result.defendTotal && (
+              <p className="relative font-semibold">A tie goes to the {words.attacker.toLowerCase()}!</p>
+            )}
+            {/* Opening the maths shouldn't count as a tap to continue. */}
+            <details className="relative max-w-md text-sm" onClick={(event) => event.stopPropagation()}>
+              <summary className="cursor-pointer px-3 py-2 underline">Why?</summary>
+              <DiceReport report={report} />
+            </details>
+            {/* No handler of its own: the click bubbles up to the container. */}
+            <button type="button" autoFocus className="relative rounded-lg border-2 border-current px-6 py-2 font-semibold">
+              Continue
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
