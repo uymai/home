@@ -12,6 +12,7 @@ import {
   createInitialState,
   legsBonus,
   legalSteps,
+  movementDie,
   oneTimerChance,
   oneTimerContests,
   passContest,
@@ -128,12 +129,27 @@ describe('faceoff', () => {
 });
 
 describe('rolling for movement', () => {
-  it('rolls a d20 into a pool the whole team shares, once per turn', () => {
+  // Rolls the same moment with many seeds, and returns the lowest and highest results.
+  const range = (ready: GameState) => {
+    const rolls = Array.from({ length: 400 }, (_, i) => reduceGameState({ ...ready, rngState: i * 7919 }, { type: 'roll' }).roll!);
+    return [Math.min(...rolls), Math.max(...rolls)];
+  };
+
+  it('uses a d10 right after a faceoff and a d20 on every other turn', () => {
+    const afterFaceoff = reduceGameState(createInitialState('dice'), { type: 'drop-puck' });
+    expect(movementDie(afterFaceoff)).toBe(10);
+    expect(range(afterFaceoff)).toEqual([1, 10]);
+
+    const nextTurn = reduceGameState(reduceGameState(afterFaceoff, { type: 'roll' }), { type: 'end-turn' });
+    expect(movementDie(nextTurn)).toBe(20);
+    expect(range(nextTurn)).toEqual([1, 20]);
+  });
+
+  it('rolls into a pool the whole team shares, once per turn', () => {
     const ready = reduceGameState(createInitialState('roll'), { type: 'drop-puck' });
     const rolled = reduceGameState(ready, { type: 'roll' });
     expect(rolled.phase).toBe('skate');
     expect(rolled.points).toBeGreaterThanOrEqual(1);
-    expect(rolled.points).toBeLessThanOrEqual(20);
     expect(rolled.roll).toBe(rolled.points);
     expect(reduceGameState(rolled, { type: 'roll' })).toBe(rolled);
   });

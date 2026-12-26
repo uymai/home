@@ -174,7 +174,7 @@ export default function ActionPanel({ state, selected, onSelect, onAction }: Pro
               />
             ))}
             {passes.length > 0 && <ActionButton label="Pass…" note={best(passes)} color="bg-sky-700" onClick={() => setMenu('pass')} />}
-            {braceAllowed && <ActionButton label="Take a check" note={`+${BRACE_BONUS} to keep the puck`} color="bg-slate-600" onClick={() => onAction({ type: 'brace' })} />}
+            {braceAllowed && <ActionButton label="Protect puck" note={`+${BRACE_BONUS} if they check you`} color="bg-slate-600" onClick={() => onAction({ type: 'brace' })} />}
             {hint && <p className="flex items-center text-sm text-gray-600 dark:text-gray-400">{hint}</p>}
           </div>
         )}

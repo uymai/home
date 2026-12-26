@@ -15,6 +15,7 @@ import {
   carrierOf,
   createInitialState,
   legalSteps,
+  movementDie,
   nameOf,
   profileOf,
   reduceGameState,
@@ -320,12 +321,13 @@ export default function HockeyClient() {
                   <>
                     {state.faceoffRolls && (
                       <p className="tabular-nums">
-                        Faceoff: Home rolled {state.faceoffRolls.home}, Away rolled {state.faceoffRolls.away}.
+                        Faceoff: Home rolled {state.faceoffRolls.home}, Away rolled {state.faceoffRolls.away}. Winning the draw used up part of
+                        the turn, so movement is a d{movementDie(state)}.
                       </p>
                     )}
                     <p className={`text-xl font-bold ${TEAM_TEXT[state.turn]}`}>{TEAM_NAMES[state.turn]}, you&apos;re up. Take the device and roll.</p>
                     <button type="button" onClick={() => act({ type: 'roll' })} className={`${BUTTON} min-h-12 bg-emerald-700 px-6`}>
-                      Roll d20 for movement
+                      Roll d{movementDie(state)} for movement
                     </button>
                   </>
                 )}
@@ -357,8 +359,8 @@ export default function HockeyClient() {
             <ul className="flex list-disc flex-col gap-1 pl-5 text-sm">
               <li>C is your center, LW and RW are wings, LD and RD are defense, and G is the goalie.</li>
               <li>First to {GOALS_TO_WIN} goals wins. Home attacks right, Away attacks left.</li>
-              <li>Roll a d20 for movement points. Spend them on as many of your players as you like.</li>
-              <li>You get one action a turn: pass, shoot, check, or take a check.</li>
+              <li>Roll a d20 for movement points, or a d10 right after a faceoff. Spend them on as many of your players as you like.</li>
+              <li>You get one action a turn: pass, shoot, check, or protect the puck. Protecting makes the carrier harder to check until your next turn.</li>
               <li>
                 A one-timer is a pass and a shot in one action, for a teammate past the red line. The goalie is still set for the passer, so
                 go cross-ice.

@@ -5,8 +5,8 @@
 // so callers can test `next === state` to see that nothing happened. No React in here,
 // which is what lets engine.test.ts play whole games without a browser.
 //
-// A turn goes: roll a d20 for movement points, spend them skating any of your players,
-// and at some point use your one action (pass, shoot, check, take a check, or a one-timer,
+// A turn goes: roll a d20 (a d10 after a faceoff) for movement points, spend them skating any of your players,
+// and at some point use your one action (pass, shoot, check, protect the puck, or a one-timer,
 // which is a pass and a shot rolled into one). Points you
 // haven't spent yet are "fresh legs" and make that action more likely to work, so the
 // whole game is a trade between getting closer and acting early.
@@ -38,6 +38,7 @@ import {
 import {
   Contest,
   ContestReport,
+  DieSides,
   Direction,
   GameAction,
   GameState,
@@ -54,6 +55,10 @@ import {
 // Every number that decides how the game *feels* is here. Change these freely: the tests
 // check the direction of each rule (e.g. "further is harder"), not the exact values.
 export const GOALS_TO_WIN = 3;
+// Winning the draw takes up part of your turn, so that turn's movement die is smaller. It also
+// keeps the winner from skating in alone and scoring before the other team has done anything.
+const MOVEMENT_DIE = 20;
+const FACEOFF_MOVEMENT_DIE = 10;
 export const FORWARD_FREE_STEPS = 2;
 export const DEFENSE_FAR_STEP_COST = 2;
 export const BRACE_BONUS = 5;
@@ -293,7 +298,7 @@ function applyStep(state: GameState, skaterId: string, direction: Direction): Ga
   };
 }
 
-// --- Actions: pass, shoot, check, take a check ---------------------------------------------
+// --- Actions: pass, shoot, check, protect the puck -----------------------------------------
 // The passContest / shotContest / checkContest functions answer two questions at once: "is this
 // allowed?" (null if not) and "what would be rolled?". The UI uses them to show odds and the
 // reducer uses the same ones to roll, so the odds on a button can never be out of date.
@@ -485,7 +490,7 @@ export function checkContest(state: GameState, skaterId: string): Contest | null
       modifiers: [
         { label: 'Puck control', value: PUCK_CONTROL_BONUS },
         coldHands(state),
-        ...(carrier.braced ? [{ label: 'Braced', value: BRACE_BONUS }] : []),
+        ...(carrier.braced ? [{ label: 'Protecting', value: BRACE_BONUS }] : []),
       ],
     },
   };
@@ -628,7 +633,7 @@ function applyBrace(state: GameState): GameState {
     points: state.points - 1,
     actionUsed: true,
     skaters: state.skaters.map((skater) => (skater.id === carrier.id ? { ...skater, braced: true } : skater)),
-    log: [...state.log, `${nameOf(carrier)} braces to take a check (+${BRACE_BONUS}).`],
+    log: [...state.log, `${nameOf(carrier)} protects the puck (+${BRACE_BONUS}).`],
   };
 }
 
@@ -721,11 +726,18 @@ function dropPuck(state: GameState): GameState {
   );
 }
 
+// The die the current turn rolls for movement. `faceoffRolls` is only set between a faceoff and
+// the roll that follows it, so it tells us which kind of turn this is.
+export function movementDie(state: GameState): DieSides {
+  return state.faceoffRolls ? FACEOFF_MOVEMENT_DIE : MOVEMENT_DIE;
+}
+
 function rollForPoints(state: GameState): GameState {
   if (state.phase !== 'roll') {
     return state;
   }
-  const roll = rollDie(20, state.rngState);
+  const die = movementDie(state);
+  const roll = rollDie(die, state.rngState);
   return {
     ...state,
     rngState: roll.nextState,
@@ -736,7 +748,7 @@ function rollForPoints(state: GameState): GameState {
     // see what just happened before rolling.
     lastContest: null,
     faceoffRolls: null,
-    log: [...state.log, `${TEAM_NAMES[state.turn]} rolls a ${roll.value} for movement.`],
+    log: [...state.log, `${TEAM_NAMES[state.turn]} rolls a ${roll.value} on the d${die} for movement.`],
   };
 }
 

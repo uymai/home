@@ -38,7 +38,7 @@ export type Skater = {
   position: Position;
   // Steps this skater can still take this turn without spending the team's points.
   freeSteps: number;
-  // Set by the "take a check" action; makes the puck harder to steal.
+  // Set by the `brace` action, "Protect puck" on screen; makes the puck harder to steal.
   braced: boolean;
 };
 
@@ -92,7 +92,7 @@ export type GameState = {
   // This turn's movement: what was rolled, and what is left to spend.
   roll: number | null;
   points: number;
-  // Each turn allows one action (pass, shoot, one-timer, check or take a check).
+  // Each turn allows one action (pass, shoot, one-timer, check or protect the puck).
   actionUsed: boolean;
   // The goalie has kicked out a rebound this turn and nobody has tapped it back in yet.
   reboundLive: boolean;
