@@ -71,7 +71,7 @@ const SHOT_BLOCK_PENALTY = 3;
 const GOALIE_OPEN_NET = -4;
 const GOALIE_FULL_COVER = 5;
 // Carriers start with a small edge, so an average check is roughly a coin flip.
-const PUCK_CONTROL_BONUS = 3;
+const PUCK_CONTROL_BONUS = 5;
 // Holding on: a player's first full turn with the puck is free, and each one after that makes
 // them this much worse at everything they do with it. End this many full turns still holding
 // it and the puck is frozen: whistle, faceoff.
@@ -93,6 +93,12 @@ const SUPPORT_BONUS = 2;
 const BOARDS_BONUS = 2;
 // Extra help for a one-timer shot, on top of the goalie being set for the passer.
 const ONE_TIMER_BONUS = 2;
+// Extra help for a tap-in off a rebound, with the goalie still scrambling.
+const REBOUND_BONUS = 2;
+// Win a check by this much, or on a natural 20, and you come away with the puck. Win it by
+// less and the puck is only knocked loose, up to this many cells away.
+export const CLEAN_STEAL_MARGIN = 5;
+export const KNOCKED_LOOSE_CELLS = 4;
 // How close to the puck's path (in cells) you must be to get a stick on it.
 const LANE_WIDTH_CELLS = 0.8;
 // Beat the shot by this much and the goalie holds on instead of leaving a rebound.
@@ -189,6 +195,7 @@ export function createInitialState(seed: string = generateSeed()): GameState {
     roll: null,
     points: 0,
     actionUsed: false,
+    reboundLive: false,
     score: { home: 0, away: 0 },
     winner: null,
     faceoffRolls: null,
@@ -299,6 +306,13 @@ function canAct(state: GameState): boolean {
   return state.phase === 'skate' && !state.actionUsed && state.points > 0;
 }
 
+// A tap-in is the one exception to one action a turn: shoot, get to your own rebound, and
+// shoot again. The action must already be used, or it would just be an ordinary shot. Only
+// this turn's team can have picked the puck up since, so whoever has it earned it.
+function isTapIn(state: GameState): boolean {
+  return state.phase === 'skate' && state.actionUsed && state.reboundLive && state.points > 0;
+}
+
 function freshLegs(state: GameState) {
   return { label: 'Fresh legs', value: legsBonus(state.points) };
 }
@@ -366,7 +380,7 @@ export function passContest(state: GameState, targetId: string): Contest | null 
 export function shotContest(state: GameState, isOneTimer = false): Contest | null {
   const shooter = carrierOf(state);
   if (
-    !canAct(state) ||
+    (!canAct(state) && !isTapIn(state)) ||
     !shooter ||
     shooter.team !== state.turn ||
     shooter.profileId === 'goalie' ||
@@ -394,6 +408,7 @@ export function shotContest(state: GameState, isOneTimer = false): Contest | nul
         { label: 'Shooter', value: SHOOTER_BONUS },
         coldHands(state),
         ...(isOneTimer ? [{ label: 'One-timer', value: ONE_TIMER_BONUS }] : []),
+        ...(isTapIn(state) ? [{ label: 'Rebound', value: REBOUND_BONUS }] : []),
       ],
     },
     defend: {
@@ -544,13 +559,18 @@ function applyShot(state: GameState, isOneTimer = false): GameState {
   if (!contest || !shooter) {
     return state;
   }
-  const { result, rolled, report } = rollAction(state, contest);
+  const tapIn = isTapIn(state);
+  const action = rollAction(state, contest);
+  const { result, report } = action;
+  // One tap-in a turn: spending it here is what stops an endless scramble.
+  const rolled = { ...action.rolled, reboundLive: false };
   if (result.success) {
+    const how = isOneTimer ? ' on the one-timer' : tapIn ? ' on the rebound' : '';
     const score = { ...state.score, [shooter.team]: state.score[shooter.team] + 1 };
     const won = score[shooter.team] >= GOALS_TO_WIN;
     return {
       ...rolled,
-      ...report('shot', isOneTimer ? `${nameOf(shooter)} scores on the one-timer!` : `${nameOf(shooter)} scores!`),
+      ...report('shot', `${nameOf(shooter)} scores${how}!`),
       score,
       ...faceoffAt(CENTER_ICE),
       ...(won ? { phase: 'game-over', winner: shooter.team } : {}),
@@ -560,8 +580,8 @@ function applyShot(state: GameState, isOneTimer = false): GameState {
   if (result.defendTotal - result.attackTotal >= GOALIE_HOLD_MARGIN) {
     return { ...rolled, puck: givePuckTo(goalie), ...report('shot', `${nameOf(goalie)} saves it and holds on.`) };
   }
-  // The turn carries on, so an attacker with movement left can still reach the rebound.
-  return { ...knockLoose(rolled, goalie.position, 3), ...report('shot', `${nameOf(goalie)} makes the save. Rebound!`) };
+  // The turn carries on, so an attacker with movement left can chase the rebound.
+  return { ...knockLoose({ ...rolled, reboundLive: !tapIn }, goalie.position, 3), ...report('shot', `${nameOf(goalie)} makes the save. Rebound!`) };
 }
 
 function applyOneTimer(state: GameState, targetId: string): GameState {
@@ -585,9 +605,17 @@ function applyCheck(state: GameState, skaterId: string): GameState {
     return state;
   }
   const { result, rolled, report } = rollAction(state, contest);
-  return result.success
-    ? { ...rolled, puck: givePuckTo(checker), ...report('check', `${nameOf(checker)} takes the puck off ${nameOf(carrier)}!`) }
-    : { ...rolled, ...report('check', `${nameOf(carrier)} shrugs off the check from ${nameOf(checker)}.`) };
+  if (!result.success) {
+    return { ...rolled, ...report('check', `${nameOf(carrier)} shrugs off the check from ${nameOf(checker)}.`) };
+  }
+  if (result.attackRolls[0].value === 20 || result.attackTotal - result.defendTotal >= CLEAN_STEAL_MARGIN) {
+    return { ...rolled, puck: givePuckTo(checker), ...report('check', `${nameOf(checker)} takes the puck off ${nameOf(carrier)}!`) };
+  }
+  // It is still the checker's turn, so having movement left decides who gets to it first.
+  return {
+    ...knockLoose(rolled, carrier.position, KNOCKED_LOOSE_CELLS),
+    ...report('check', `${nameOf(checker)} knocks the puck loose from ${nameOf(carrier)}!`),
+  };
 }
 
 function applyBrace(state: GameState): GameState {
@@ -618,6 +646,7 @@ function faceoffAt(dot: Position) {
     roll: null,
     points: 0,
     actionUsed: false,
+    reboundLive: false,
     faceoffRolls: null,
   };
 }
@@ -649,6 +678,7 @@ function startTurn(state: GameState, turn: Team): GameState {
     roll: null,
     points: 0,
     actionUsed: false,
+    reboundLive: false,
     // Only the incoming team is refreshed, so a brace survives the opponent's turn, which
     // is the whole point of bracing.
     skaters: state.skaters.map((skater) => {

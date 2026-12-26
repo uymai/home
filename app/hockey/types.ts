@@ -94,6 +94,8 @@ export type GameState = {
   points: number;
   // Each turn allows one action (pass, shoot, one-timer, check or take a check).
   actionUsed: boolean;
+  // The goalie has kicked out a rebound this turn and nobody has tapped it back in yet.
+  reboundLive: boolean;
   score: Record<Team, number>;
   winner: Team | null;
   faceoffRolls: Record<Team, number> | null;

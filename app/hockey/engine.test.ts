@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   BRACE_BONUS,
+  CLEAN_STEAL_MARGIN,
   FORWARD_FREE_STEPS,
   FREEZE_AFTER_TURNS,
   GOALS_TO_WIN,
+  KNOCKED_LOOSE_CELLS,
   canBrace,
   carrierOf,
   checkContest,
@@ -20,7 +22,7 @@ import {
   turnsUntilFrozen,
 } from './engine';
 import { contestChance } from './dice';
-import { isInCrease, isNetCell, isPlayableCell } from './rink';
+import { distanceInCells, isInCrease, isNetCell, isPlayableCell } from './rink';
 import { Contest, GameAction, GameState, Position, Team } from './types';
 
 // --- Helpers: build an exact board position instead of hunting for a lucky seed -------
@@ -234,16 +236,33 @@ describe('checking', () => {
     expect(checkContest(board({ ...setup, turn: 'away' }), 'home-c')).toBeNull();
   });
 
-  it('takes the puck on a win and leaves it on a loss, costing a point and the action either way', () => {
-    const won = untilOutcome(setup, check, (state) => state.lastContest!.success);
-    expect(won.puck).toMatchObject({ carrierId: 'home-c', position: { col: 19, row: 8 } });
+  const margin = ({ lastContest }: GameState) => lastContest!.result.attackTotal - lastContest!.result.defendTotal;
+  const isNatural20 = ({ lastContest }: GameState) => lastContest!.result.attackRolls[0].value === 20;
+
+  it('steals the puck cleanly on a big win, knocks it loose on a narrow one, and does nothing on a loss', () => {
+    const stolen = untilOutcome(setup, check, (state) => margin(state) >= CLEAN_STEAL_MARGIN);
+    expect(stolen.puck).toMatchObject({ carrierId: 'home-c', position: { col: 19, row: 8 } });
+
+    const loose = untilOutcome(setup, check, (state) => state.lastContest!.success && margin(state) < CLEAN_STEAL_MARGIN && !isNatural20(state));
+    expect(loose.puck.carrierId).toBeNull();
+    expect(distanceInCells(loose.puck.position, { col: 20, row: 8 })).toBeLessThanOrEqual(KNOCKED_LOOSE_CELLS);
+
     const lost = untilOutcome(setup, check, (state) => !state.lastContest!.success);
     expect(lost.puck.carrierId).toBe('away-c');
-    for (const state of [won, lost]) {
+
+    for (const state of [stolen, loose, lost]) {
       expect(state.points).toBe(11);
       expect(state.actionUsed).toBe(true);
       expect(state.turn).toBe('home');
+      expectSaneBoard(state);
     }
+  });
+
+  it('always steals it cleanly on a natural 20', () => {
+    // One point against a braced carrier, so a 20 usually wins narrowly or not at all on totals.
+    const hard = { ...setup, points: 1 };
+    const state = untilOutcome(hard, check, (next) => isNatural20(next) && margin(next) < CLEAN_STEAL_MARGIN);
+    expect(state.puck.carrierId).toBe('home-c');
   });
 
   it('is harder against a carrier who braced to take the check', () => {
@@ -377,6 +396,53 @@ describe('shooting', () => {
     expect(won!.winner).toBe('home');
     expect(reduceGameState(won!, { type: 'drop-puck' })).toBe(won);
     expect(reduceGameState(won!, { type: 'new-game' }).score).toEqual({ home: 0, away: 0 });
+  });
+});
+
+describe('rebounds', () => {
+  const setup: Setup = { carrier: 'home-c', at: { 'home-c': { col: 32, row: 8 } }, points: 12 };
+  const isRebound = (state: GameState) => state.phase === 'skate' && state.puck.carrierId === null;
+  // Puts a home winger on the loose puck without caring how they got there.
+  const scoop = (state: GameState): GameState => ({
+    ...state,
+    skaters: state.skaters.map((skater) => (skater.id === 'home-lw' ? { ...skater, position: { col: 34, row: 6 } } : skater)),
+    puck: { carrierId: 'home-lw', position: { col: 34, row: 6 }, turnsHeld: 0 },
+  });
+  const rebound = () => scoop(untilOutcome(setup, { type: 'shoot' }, isRebound));
+
+  it('let whoever scoops one up take a tap-in, even though the action is used', () => {
+    const state = rebound();
+    expect(state.actionUsed).toBe(true);
+    const contest = shotContest(state)!;
+    expect(contest.attack.modifiers).toContainEqual({ label: 'Rebound', value: expect.any(Number) });
+    const shot = reduceGameState(state, { type: 'shoot' });
+    expect(shot.lastContest!.kind).toBe('shot');
+    expect(shot).not.toBe(state);
+  });
+
+  it('allow only the tap-in: no pass, one-timer or brace', () => {
+    const state = rebound();
+    expect(passContest(state, 'home-c')).toBeNull();
+    expect(oneTimerContests(state, 'home-c')).toBeNull();
+    expect(canBrace(state)).toBe(false);
+  });
+
+  it('give one tap-in a turn, however many times the goalie kicks it out', () => {
+    let second: GameState | null = null;
+    for (let i = 0; i < 500 && !second; i += 1) {
+      const next = reduceGameState({ ...rebound(), rngState: i * 7919 }, { type: 'shoot' });
+      if (isRebound(next)) second = next;
+    }
+    expect(shotContest(scoop(second!))).toBeNull();
+  });
+
+  it('are gone by the next turn', () => {
+    const state = reduceGameState(rebound(), { type: 'end-turn' });
+    expect(state.reboundLive).toBe(false);
+  });
+
+  it('are the only loose pucks that earn a second shot', () => {
+    expect(shotContest(board({ ...setup, actionUsed: true }))).toBeNull();
   });
 });
 
@@ -617,7 +683,7 @@ describe('freezing the puck', () => {
     const stolen = untilOutcome(
       { carrier: 'away-c', turnsHeld: 2, at: { 'away-c': { col: 20, row: 8 } } },
       { type: 'check', skaterId: 'home-c' },
-      (next) => next.lastContest!.success,
+      (next) => next.puck.carrierId === 'home-c',
     );
     expect(stolen.puck).toMatchObject({ carrierId: 'home-c', turnsHeld: 0 });
   });
