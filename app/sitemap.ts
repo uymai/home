@@ -30,6 +30,7 @@ const PATHS = [
   "/number-grid",
   "/magic-square",
   "/warp-protocol",
+  "/hockey",
 ];
 
 export default function sitemap(): MetadataRoute.Sitemap {

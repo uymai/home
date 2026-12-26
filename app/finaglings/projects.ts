@@ -33,6 +33,13 @@ export const CATEGORIES: Category[] = [
     color: "bg-red-100 dark:bg-red-950",
     projects: [
       {
+        title: "Checks and Creases",
+        description: "Pass-and-play tabletop hockey for two. Roll a d20 to skate, then pass, shoot or check. Act early for better odds.",
+        url: "/hockey",
+        icon: "/window.svg",
+        color: "bg-blue-100 dark:bg-blue-950",
+      },
+      {
         title: "Solitaire",
         description: "Klondike solitaire, Draw 1 or Draw 3, with undo and auto-finish. Same game as on Windows, minus the ad banner.",
         url: "/finaglings/solitaire",

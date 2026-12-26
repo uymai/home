@@ -1,0 +1,422 @@
+'use client';
+
+import { useEffect, useReducer, useRef, useState } from 'react';
+import type { PointerEvent as ReactPointerEvent } from 'react';
+import Link from 'next/link';
+import ActionPanel from './ActionPanel';
+import MiniMap from './MiniMap';
+import ResultOverlay from './ResultOverlay';
+import RinkSurface from './RinkSurface';
+import {
+  FREEZE_AFTER_TURNS,
+  GOALS_TO_WIN,
+  PROFILES,
+  TEAM_NAMES,
+  carrierOf,
+  createInitialState,
+  legalSteps,
+  movementDie,
+  nameOf,
+  profileOf,
+  reduceGameState,
+  stepCost,
+  stepTarget,
+} from './engine';
+import { FEET_PER_CELL, RINK_LENGTH_FT, RINK_WIDTH_FT, cellCenterFt, distanceInCells } from './rink';
+import { BUTTON, TEAM_TEXT, TEAM_TOKEN } from './teamStyles';
+import { ContestReport, Direction, GameAction, GameState, Skater } from './types';
+
+const DIRECTION_NAMES: Record<Direction, string> = {
+  N: 'up',
+  NE: 'up and right',
+  E: 'right',
+  SE: 'down and right',
+  S: 'down',
+  SW: 'down and left',
+  W: 'left',
+  NW: 'up and left',
+};
+
+// How many screen pixels represent one foot of ice, in the close-up view. We fit the width of
+// the rink to the space available, within these limits: any smaller and the squares are too
+// small to tap, any larger and you can't see your teammates.
+const MIN_PX_PER_FOOT = 5.5;
+const MAX_PX_PER_FOOT = 8;
+
+// A press that moves less than this is a tap on a player, not a drag of the ice.
+const DRAG_THRESHOLD_PX = 6;
+
+// The puck ices over the longer one player keeps it. Indexed by Puck.turnsHeld.
+const PUCK_COLORS = ['bg-black', 'bg-black', 'bg-sky-700', 'bg-sky-400'];
+
+type DragState = {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  scrollLeft: number;
+  scrollTop: number;
+  isDragging: boolean;
+};
+
+// Who to select when the player hasn't picked anyone: their puck carrier, or else their
+// closest skater to the puck.
+function defaultSkater(state: GameState): Skater {
+  const carrier = carrierOf(state);
+  if (carrier?.team === state.turn) {
+    return carrier;
+  }
+  return state.skaters
+    .filter((skater) => skater.team === state.turn && skater.profileId !== 'goalie')
+    .reduce((best, skater) =>
+      distanceInCells(skater.position, state.puck.position) < distanceInCells(best.position, state.puck.position) ? skater : best,
+    );
+}
+
+export default function HockeyClient() {
+  // The third argument builds the first state once, on mount, with a random seed.
+  const [state, dispatch] = useReducer(reduceGameState, undefined, () => createInitialState());
+  const [pickedId, setPickedId] = useState<string | null>(null);
+  const [isWholeRink, setIsWholeRink] = useState(false);
+  // The last contest the players have tapped past. Until it matches the latest one, the result
+  // is on screen and the controls wait.
+  const [seenContest, setSeenContest] = useState<ContestReport | null>(null);
+  const unseenContest = state.lastContest !== seenContest ? state.lastContest : null;
+
+  // A pick only counts while it belongs to the team whose turn it is, so handing the
+  // device over never leaves the other side's player selected.
+  const picked = state.skaters.find((skater) => skater.id === pickedId && skater.team === state.turn);
+  const selected = picked ?? defaultSkater(state);
+  const isSkating = state.phase === 'skate';
+  const carrier = carrierOf(state);
+
+  const takeStep = (direction: Direction) => {
+    setPickedId(selected.id);
+    dispatch({ type: 'step', skaterId: selected.id, direction });
+  };
+  // After an action the puck may have moved, so let the default selection follow it.
+  const act = (action: GameAction) => {
+    setPickedId(null);
+    dispatch(action);
+  };
+
+  // --- Camera ---------------------------------------------------------------------------
+  // The rink is larger than the box it is shown in. We keep the selected skater centered
+  // (or the puck, between turns), and let people drag the ice to look around.
+  const viewportRef = useRef<HTMLDivElement>(null);
+  // Unknown until the page has been laid out, so the first render guesses.
+  const [viewportSize, setViewportSize] = useState<{ width: number; height: number } | null>(null);
+  // A ref rather than state: dragging changes it on every pixel and nothing on screen
+  // depends on it, so re-rendering would be wasted work.
+  const dragRef = useRef<DragState | null>(null);
+  const hasCenteredRef = useRef(false);
+
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) {
+      return;
+    }
+    const observer = new ResizeObserver(() => setViewportSize({ width: viewport.clientWidth, height: viewport.clientHeight }));
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, []);
+
+  const closeUp = viewportSize ? Math.min(MAX_PX_PER_FOOT, Math.max(MIN_PX_PER_FOOT, viewportSize.height / RINK_WIDTH_FT)) : MAX_PX_PER_FOOT;
+  const wholeRink = viewportSize ? Math.min(viewportSize.width / RINK_LENGTH_FT, viewportSize.height / RINK_WIDTH_FT) : closeUp;
+  const pxPerFoot = isWholeRink ? wholeRink : closeUp;
+  const cellPx = FEET_PER_CELL * pxPerFoot;
+
+  const focus = cellCenterFt(isSkating ? selected.position : state.puck.position);
+  const focusX = focus.x * pxPerFoot;
+  const focusY = focus.y * pxPerFoot;
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport || !viewportSize) {
+      return;
+    }
+    viewport.scrollTo({
+      left: focusX - viewportSize.width / 2,
+      top: focusY - viewportSize.height / 2,
+      // Jump on page load, glide after that.
+      behavior: hasCenteredRef.current ? 'smooth' : 'auto',
+    });
+    hasCenteredRef.current = true;
+  }, [focusX, focusY, viewportSize]);
+
+  const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const viewport = event.currentTarget;
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      scrollLeft: viewport.scrollLeft,
+      scrollTop: viewport.scrollTop,
+      isDragging: false,
+    };
+  };
+
+  const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) {
+      return;
+    }
+    const movedX = event.clientX - drag.startX;
+    const movedY = event.clientY - drag.startY;
+    if (!drag.isDragging) {
+      if (Math.hypot(movedX, movedY) < DRAG_THRESHOLD_PX) {
+        return;
+      }
+      drag.isDragging = true;
+      // Capturing keeps the drag alive outside the box. It also redirects the click that
+      // follows, so it must wait until we know this isn't a tap on a player.
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
+    // Scroll opposite to the pointer, like pulling a map toward you.
+    event.currentTarget.scrollLeft = drag.scrollLeft - movedX;
+    event.currentTarget.scrollTop = drag.scrollTop - movedY;
+  };
+
+  const handlePointerEnd = () => {
+    dragRef.current = null;
+  };
+
+  const steps = isSkating && !unseenContest ? legalSteps(state, selected.id) : [];
+  const puckCenter = cellCenterFt(state.puck.position);
+  // A carried puck sits on the corner of its carrier's token instead of hiding under it.
+  const puckOffset = carrier ? cellPx * 0.32 : 0;
+
+  // A goal leaves the game at a faceoff or over, with the shot that did it as the last contest.
+  // `turn` still belongs to the scorer until the next puck drop.
+  const goal =
+    unseenContest?.kind === 'shot' && unseenContest.success
+      ? { team: state.turn, score: state.score, isWinner: state.phase === 'game-over' }
+      : null;
+
+  return (
+    <div className="mx-auto max-w-4xl">
+      {/* The game itself fills exactly one screen: score on top, ice in the middle taking
+          whatever is left, controls pinned below. `dvh` accounts for a phone's address bar. */}
+      <div className="flex h-dvh min-h-[34rem] flex-col gap-2 p-3">
+        <header className="flex items-center justify-between gap-3">
+          <div>
+            <h1 className="text-sm font-semibold text-gray-600 dark:text-gray-400">
+              <Link href="/">Checks and Creases</Link>
+            </h1>
+            <p className="text-xl leading-tight whitespace-nowrap sm:text-2xl font-bold tabular-nums">
+              <span className={TEAM_TEXT.home}>Home {state.score.home}</span>
+              <span className="mx-2 text-gray-500">–</span>
+              <span className={TEAM_TEXT.away}>{state.score.away} Away</span>
+            </p>
+          </div>
+          {/* Hidden while a result is waiting, because the map would give it away. */}
+          <button
+            type="button"
+            aria-label={isWholeRink ? 'Zoom in' : 'Show the whole rink'}
+            onClick={() => setIsWholeRink(!isWholeRink)}
+            className={`rounded-lg border border-gray-400 p-1 text-sm font-semibold dark:border-gray-600 ${unseenContest ? 'invisible' : ''}`}
+          >
+            {isWholeRink ? (
+              <span className="flex h-10 w-24 items-center justify-center">Zoom in</span>
+            ) : (
+              <MiniMap state={state} selectedId={isSkating ? selected.id : null} />
+            )}
+          </button>
+        </header>
+
+        {/* The ice and the controls share a box so a result can cover both. */}
+        <div className="relative flex min-h-0 flex-1 flex-col gap-2">
+          <div className="min-h-0 flex-1">
+            {/* `touch-action: none` hands touch drags to the handlers above instead of the
+                browser's own scrolling, so the two never fight over the scroll position. */}
+            <div
+              ref={viewportRef}
+              className="flex h-full w-full cursor-grab touch-none overflow-auto rounded-2xl border border-slate-400 [scrollbar-width:none] active:cursor-grabbing dark:border-slate-700"
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerEnd}
+              onPointerCancel={handlePointerEnd}
+            >
+              {/* m-auto centers the rink when it is smaller than the box, and unlike the flexbox
+                  centering classes it doesn't cut off the top and left when it is larger. */}
+              <div className="relative m-auto shrink-0" style={{ width: RINK_LENGTH_FT * pxPerFoot, height: RINK_WIDTH_FT * pxPerFoot }}>
+                <RinkSurface pxPerFoot={pxPerFoot} />
+                {/* Cells the selected skater can step to. Tap one to move there. */}
+                {steps.map((direction) => {
+                  const target = stepTarget(selected, direction);
+                  const cost = stepCost(selected, target);
+                  return (
+                    <button
+                      key={direction}
+                      type="button"
+                      aria-label={`Skate ${DIRECTION_NAMES[direction]}, costs ${cost}`}
+                      onClick={() => takeStep(direction)}
+                      className="absolute rounded-md border-2 border-dashed border-emerald-600 bg-emerald-400/30 text-xs font-bold text-emerald-900 hover:bg-emerald-400/60 dark:text-emerald-100"
+                      style={{ left: target.col * cellPx, top: target.row * cellPx, width: cellPx, height: cellPx }}
+                    >
+                      {cost > 1 ? cost : ''}
+                    </button>
+                  );
+                })}
+
+                {state.skaters.map((skater) => {
+                  const center = cellCenterFt(skater.position);
+                  const size = cellPx * 0.8;
+                  return (
+                    <button
+                      key={skater.id}
+                      type="button"
+                      aria-label={`${nameOf(skater)}, ${profileOf(skater).role}${skater.id === carrier?.id ? ', has the puck' : ''}`}
+                      aria-pressed={isSkating && skater.id === selected.id}
+                      disabled={!isSkating || unseenContest !== null || skater.team !== state.turn}
+                      onClick={() => setPickedId(skater.id)}
+                      className={`absolute flex -translate-x-1/2 -translate-y-1/2 items-center justify-center font-bold text-white transition-all duration-300 ${TEAM_TOKEN[skater.team]} ${
+                        isSkating && skater.id === selected.id ? 'ring-4 ring-emerald-500' : 'ring-1 ring-black/40'
+                      } ${skater.braced ? 'outline-2 outline-offset-4 outline-dashed outline-slate-700 dark:outline-slate-200' : ''}`}
+                      style={{ left: center.x * pxPerFoot, top: center.y * pxPerFoot, width: size, height: size, fontSize: size * 0.42 }}
+                    >
+                      {skater.label}
+                    </button>
+                  );
+                })}
+
+                {/* pointer-events-none so the puck never blocks a tap on the player holding it. */}
+                <div
+                  aria-hidden
+                  data-puck
+                  className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-white transition-all duration-300 ${PUCK_COLORS[state.puck.turnsHeld]}`}
+                  style={{
+                    left: puckCenter.x * pxPerFoot + puckOffset,
+                    top: puckCenter.y * pxPerFoot + puckOffset,
+                    width: cellPx * 0.32,
+                    height: cellPx * 0.32,
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* A fixed height, so the ice doesn't jump around as the buttons change. */}
+          <section aria-label="Controls" className="h-72 shrink-0">
+            {!unseenContest && isSkating && (
+              <ActionPanel
+                key={`${state.turn}-${state.actionUsed}`}
+                state={state}
+                selected={selected}
+                onSelect={setPickedId}
+                onAction={act}
+              />
+            )}
+
+            {!unseenContest && !isSkating && (
+              <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
+                {state.phase === 'faceoff' && (
+                  <>
+                    <p className="text-lg font-bold">{state.log.at(-1)}</p>
+                    <p>Faceoff. Highest d20 (that&apos;s a 20-sided die) gets the puck and goes first.</p>
+                    <button type="button" onClick={() => act({ type: 'drop-puck' })} className={`${BUTTON} min-h-12 bg-emerald-700 px-6`}>
+                      Drop the puck
+                    </button>
+                  </>
+                )}
+                {state.phase === 'roll' && (
+                  <>
+                    {state.faceoffRolls && (
+                      <p className="tabular-nums">
+                        Faceoff: Home rolled {state.faceoffRolls.home}, Away rolled {state.faceoffRolls.away}. Winning the draw used up part of
+                        the turn, so movement is a d{movementDie(state)}.
+                      </p>
+                    )}
+                    <p className={`text-xl font-bold ${TEAM_TEXT[state.turn]}`}>{TEAM_NAMES[state.turn]}, you&apos;re up. Take the device and roll.</p>
+                    <button type="button" onClick={() => act({ type: 'roll' })} className={`${BUTTON} min-h-12 bg-emerald-700 px-6`}>
+                      Roll d{movementDie(state)} for movement
+                    </button>
+                  </>
+                )}
+                {state.phase === 'game-over' && state.winner && (
+                  <>
+                    <p className={`text-2xl font-bold ${TEAM_TEXT[state.winner]}`}>{TEAM_NAMES[state.winner]} wins!</p>
+                    <button type="button" onClick={() => act({ type: 'new-game' })} className={`${BUTTON} min-h-12 bg-emerald-700 px-6`}>
+                      Play again
+                    </button>
+                  </>
+                )}
+                <a href="#how-to-play" className="text-sm underline">
+                  How to play
+                </a>
+              </div>
+            )}
+          </section>
+
+          {unseenContest && (
+            <ResultOverlay key={state.log.length} report={unseenContest} goal={goal} onContinue={() => setSeenContest(unseenContest)} />
+          )}
+        </div>
+      </div>
+
+      <div className="p-4 sm:p-8">
+        <section id="how-to-play" className="grid grid-cols-1 gap-8 sm:grid-cols-2">
+          <div>
+            <h2 className="mb-3 text-xl font-bold">How to play</h2>
+            <ul className="flex list-disc flex-col gap-1 pl-5 text-sm">
+              <li>C is your center, LW and RW are wings, LD and RD are defense, and G is the goalie.</li>
+              <li>First to {GOALS_TO_WIN} goals wins. Home attacks right, Away attacks left.</li>
+              <li>Roll a d20 for movement points, or a d10 right after a faceoff. Spend them on as many of your players as you like.</li>
+              <li>You get one action a turn: pass, shoot, check, or protect the puck. Protecting makes the carrier harder to check until your next turn.</li>
+              <li>
+                A one-timer is a pass and a shot in one action, for a teammate past the red line. The goalie is still set for the passer, so
+                go cross-ice.
+              </li>
+              <li>The more points you have left when you act, the better your odds.</li>
+              <li>Shots need to come from past the red line. Closer and straighter is better, with the goalie off your angle and nobody on you.</li>
+              <li>Passes suffer when you are pressured, your target is covered, or someone is in the lane.</li>
+              <li>Check from between the carrier and the net, not from behind. Teammates closing in and the boards both help.</li>
+              <li>
+                Don&apos;t sit on the puck. A player gets worse with it every turn they hold it, and after {FREEZE_AFTER_TURNS} full turns it freezes:
+                whistle, faceoff in that zone. A goalie gets just one. Passing warms it up again.
+              </li>
+              <li>A big check win steals the puck. A narrow one knocks it loose, so keep some movement to chase it.</li>
+              <li>Get to your own rebound in the same turn and you can tap it in: the only second shot in the game.</li>
+              <li>Skate over a loose puck to pick it up. Drag the ice to look around, or tap the small map to see all of it.</li>
+            </ul>
+          </div>
+
+          <div>
+            <h2 className="mb-3 text-xl font-bold">Log</h2>
+            <ul className="flex max-h-72 flex-col gap-1 overflow-y-auto rounded-lg border border-gray-300 p-3 text-sm dark:border-gray-700">
+              {/* Newest first. Keys come from the original order, which never changes. */}
+              {state.log.map((entry, index) => <li key={index}>{entry}</li>).reverse()}
+            </ul>
+          </div>
+        </section>
+
+        <section className="mt-10">
+          <h2 className="mb-3 text-xl font-bold">Characters</h2>
+          <ul className="grid gap-3 sm:grid-cols-2">
+            {Object.values(PROFILES).map(({ id, name, role, perk, dice }) => (
+              <li key={id} className="rounded-lg border border-gray-300 p-3 dark:border-gray-700">
+                <p className="font-semibold">
+                  {name} · {role}
+                </p>
+                <p className="text-sm text-gray-600 dark:text-gray-400">{perk}</p>
+                <p className="mt-1 text-sm tabular-nums">
+                  {id === 'goalie'
+                    ? `Save d${dice.save} · Pass d${dice.pass} · Puck control d${dice.handle}`
+                    : `Pass d${dice.pass} · Shoot d${dice.shoot} · Check d${dice.check} · Puck control d${dice.handle}`}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <div className="mt-10 text-center">
+          <button type="button" onClick={() => act({ type: 'new-game' })} className={`${BUTTON} bg-gray-600`}>
+            New game
+          </button>
+        </div>
+
+        <footer className="mt-16 pb-8 text-center text-sm text-gray-500 dark:text-gray-400">
+          <p>© {new Date().getFullYear()} uymai.net. All rights reserved.</p>
+        </footer>
+      </div>
+    </div>
+  );
+}
