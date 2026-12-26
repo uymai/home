@@ -8,6 +8,7 @@ import RinkSurface from './RinkSurface';
 import { contestChance } from './dice';
 import {
   BRACE_BONUS,
+  FREEZE_AFTER_TURNS,
   GOALS_TO_WIN,
   PROFILES,
   TEAM_NAMES,
@@ -27,6 +28,7 @@ import {
   shotContest,
   stepCost,
   stepTarget,
+  turnsUntilFrozen,
 } from './engine';
 import { FEET_PER_CELL, RINK_LENGTH_FT, RINK_WIDTH_FT, cellCenterFt, distanceInCells, isInFrontOfGoalLine, openNetFraction } from './rink';
 import { Contest, Direction, GameAction, GameState, Skater, Team } from './types';
@@ -63,6 +65,9 @@ const TEAM_TEXT: Record<Team, string> = {
 };
 
 const BUTTON = 'rounded-lg px-4 py-2 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40';
+
+// The puck ices over the longer one player keeps it. Indexed by Puck.turnsHeld.
+const PUCK_COLORS = ['bg-black', 'bg-black', 'bg-sky-700', 'bg-sky-400'];
 
 type DragState = {
   pointerId: number;
@@ -308,7 +313,8 @@ export default function HockeyClient() {
           {/* pointer-events-none so the puck never blocks a tap on the player holding it. */}
           <div
             aria-hidden
-            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-black ring-2 ring-white transition-all duration-300"
+            data-puck
+            className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-white transition-all duration-300 ${PUCK_COLORS[state.puck.turnsHeld]}`}
             style={{
               left: puckCenter.x * pxPerFoot + puckOffset,
               top: puckCenter.y * pxPerFoot + puckOffset,
@@ -324,7 +330,9 @@ export default function HockeyClient() {
 
         {state.phase === 'faceoff' && (
           <>
-            <p className="text-lg font-semibold">Faceoff at center ice. Highest d20 gets the puck and goes first.</p>
+            {/* After a whistle, say why. After a goal the dice report above already has. */}
+            {!state.lastContest && <p className="text-center text-xl font-bold">{state.log.at(-1)}</p>}
+            <p className="text-center text-lg font-semibold">Faceoff. Highest d20 gets the puck and goes first.</p>
             <button type="button" onClick={() => act({ type: 'drop-puck' })} className={`${BUTTON} bg-emerald-700`}>
               Drop the puck
             </button>
@@ -363,6 +371,12 @@ export default function HockeyClient() {
               </strong>
               {!state.actionUsed && state.points > 0 && <span className="tabular-nums"> (+{legsBonus(state.points)} to your action)</span>}
             </p>
+
+            {carrier && turnsUntilFrozen(state) === 1 && (
+              <p className="rounded-lg border-2 border-sky-500 px-3 py-2 text-center font-semibold">
+                The puck is freezing! If {nameOf(carrier)} still has it when you end this turn, the whistle blows.
+              </p>
+            )}
 
             <div className="grid w-full gap-6 sm:grid-cols-2">
               <div className="flex flex-col items-center gap-3">
@@ -472,6 +486,10 @@ export default function HockeyClient() {
             <li>Shots need to come from past the red line. Closer and straighter is better, with the goalie off your angle and nobody on you.</li>
             <li>Passes suffer when you are pressured, your target is covered, or someone is in the lane.</li>
             <li>Check from between the carrier and the net, not from behind. Teammates closing in and the boards both help.</li>
+            <li>
+              Don&apos;t sit on the puck. A player gets worse with it every turn they hold it, and after {FREEZE_AFTER_TURNS} full turns it freezes:
+              whistle, faceoff in that zone. A goalie gets just one. Passing warms it up again.
+            </li>
             <li>Skate over a loose puck to pick it up.</li>
           </ul>
         </div>

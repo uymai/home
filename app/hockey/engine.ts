@@ -23,6 +23,7 @@ import {
   distanceToGoalInCells,
   distanceToPathInCells,
   distanceToShotInCells,
+  faceoffDotFor,
   goalSideness,
   isAdjacent,
   isAgainstBoards,
@@ -44,6 +45,7 @@ import {
   Position,
   Profile,
   ProfileId,
+  Puck,
   Skater,
   Team,
 } from './types';
@@ -70,6 +72,13 @@ const GOALIE_OPEN_NET = -4;
 const GOALIE_FULL_COVER = 5;
 // Carriers start with a small edge, so an average check is roughly a coin flip.
 const PUCK_CONTROL_BONUS = 3;
+// Holding on: a player's first full turn with the puck is free, and each one after that makes
+// them this much worse at everything they do with it. End this many full turns still holding
+// it and the puck is frozen: whistle, faceoff.
+const COLD_HANDS_PENALTY = 2;
+export const FREEZE_AFTER_TURNS = 3;
+// Goalies are the hardest player to check, so they get far less time.
+export const GOALIE_FREEZE_AFTER_TURNS = 1;
 // Shooters get one too, so a clean look from in close is better than even.
 const SHOOTER_BONUS = 4;
 // Shooting from level with the goal line, where there is almost no net to see.
@@ -116,7 +125,7 @@ export const PROFILES: Record<ProfileId, Profile> = {
     id: 'goalie',
     name: 'The Netminder',
     role: 'Goalie',
-    perk: 'Stays in the crease. Can pass, but not shoot or check.',
+    perk: 'Stays in the crease. Gets one turn to pass the puck before it is frozen.',
     dice: { pass: 8, shoot: 4, check: 4, handle: 6, save: 12 },
   },
 };
@@ -137,14 +146,31 @@ function freeStepsFor(profileId: ProfileId): number {
   return profileId === 'center' || profileId === 'wing' ? FORWARD_FREE_STEPS : 0;
 }
 
-function lineUpForFaceoff(): Skater[] {
+// Columns a lined-up skater can stand in without being in a crease or behind a net.
+const LINEUP_MIN_COL = 4;
+const LINEUP_MAX_COL = RINK_COLS - 1 - LINEUP_MIN_COL;
+
+// The centers face each other over the dot and the goalies stay home. Everyone else keeps the
+// center-ice formation, slid along the rink with the dot and stopped short of the ends.
+function lineupPosition(team: Team, profileId: ProfileId, position: Position, dot: Position): Position {
+  const base = team === 'home' ? position : { col: RINK_COLS - 1 - position.col, row: position.row };
+  if (profileId === 'goalie') {
+    return base;
+  }
+  const col = Math.min(LINEUP_MAX_COL, Math.max(LINEUP_MIN_COL, base.col + dot.col - CENTER_COL));
+  return { col, row: profileId === 'center' ? dot.row : base.row };
+}
+
+const CENTER_ICE: Position = { col: CENTER_COL, row: CENTER_ROW };
+
+function lineUpForFaceoff(dot: Position): Skater[] {
   return (['home', 'away'] as const).flatMap((team) =>
     LINEUP.map(({ key, label, profileId, position }) => ({
       id: `${team}-${key}`,
       team,
       profileId,
       label,
-      position: team === 'home' ? position : { col: RINK_COLS - 1 - position.col, row: position.row },
+      position: lineupPosition(team, profileId, position, dot),
       freeSteps: freeStepsFor(profileId),
       braced: false,
     })),
@@ -158,8 +184,8 @@ export function createInitialState(seed: string = generateSeed()): GameState {
     phase: 'faceoff',
     // Placeholder until the faceoff decides who really goes first.
     turn: 'home',
-    skaters: lineUpForFaceoff(),
-    puck: { carrierId: null, position: { col: CENTER_COL, row: CENTER_ROW } },
+    skaters: lineUpForFaceoff(CENTER_ICE),
+    puck: loosePuckAt(CENTER_ICE),
     roll: null,
     points: 0,
     actionUsed: false,
@@ -255,7 +281,7 @@ function applyStep(state: GameState, skaterId: string, direction: Direction): Ga
     skaters: state.skaters.map((entry) =>
       entry.id === skater.id ? { ...entry, position: to, freeSteps: Math.max(0, entry.freeSteps - 1) } : entry,
     ),
-    puck: isCarrier || scoops ? { carrierId: skater.id, position: to } : state.puck,
+    puck: isCarrier ? { ...state.puck, position: to } : scoops ? { carrierId: skater.id, position: to, turnsHeld: 0 } : state.puck,
     log: scoops ? [...state.log, `${nameOf(skater)} picks up the loose puck.`] : state.log,
   };
 }
@@ -275,6 +301,24 @@ function canAct(state: GameState): boolean {
 
 function freshLegs(state: GameState) {
   return { label: 'Fresh legs', value: legsBonus(state.points) };
+}
+
+// What holding the puck has cost the carrier so far. It follows the puck, not the player, so
+// a teammate you pass to starts fresh. That is the reason to pass.
+export function coldHands(state: GameState): Modifier {
+  return { label: 'Cold hands', value: 0 - Math.max(0, state.puck.turnsHeld - 1) * COLD_HANDS_PENALTY };
+}
+
+// How many more turns the carrier can end, this one included, before the whistle: 1 means
+// "get rid of it now". Null when the team whose turn it is doesn't have the puck.
+export function turnsUntilFrozen(state: GameState): number | null {
+  const carrier = carrierOf(state);
+  if (carrier?.team !== state.turn) {
+    return null;
+  }
+  const limit = carrier.profileId === 'goalie' ? GOALIE_FREEZE_AFTER_TURNS : FREEZE_AFTER_TURNS;
+  // turnsHeld is 0 in the turn they got it, which is why that turn doesn't use any up.
+  return limit - state.puck.turnsHeld + 1;
 }
 
 // Opponents close enough to the line from `from` to `to` to pick off a pass, nearest first.
@@ -304,7 +348,7 @@ export function passContest(state: GameState, targetId: string): Contest | null 
   }
   const inLane = interceptors(state, passer, target);
   return {
-    attack: { dice: [20, profileOf(passer).dice.pass], modifiers: [freshLegs(state)] },
+    attack: { dice: [20, profileOf(passer).dice.pass], modifiers: [freshLegs(state), coldHands(state)] },
     // Nobody rolls against a pass; it just has to beat a difficulty number.
     defend: {
       dice: [],
@@ -348,6 +392,7 @@ export function shotContest(state: GameState, isOneTimer = false): Contest | nul
       modifiers: [
         freshLegs(state),
         { label: 'Shooter', value: SHOOTER_BONUS },
+        coldHands(state),
         ...(isOneTimer ? [{ label: 'One-timer', value: ONE_TIMER_BONUS }] : []),
       ],
     },
@@ -424,6 +469,7 @@ export function checkContest(state: GameState, skaterId: string): Contest | null
       dice: [20, profileOf(carrier).dice.handle],
       modifiers: [
         { label: 'Puck control', value: PUCK_CONTROL_BONUS },
+        coldHands(state),
         ...(carrier.braced ? [{ label: 'Braced', value: BRACE_BONUS }] : []),
       ],
     },
@@ -446,7 +492,7 @@ function rollAction(state: GameState, contest: Contest) {
 }
 
 function givePuckTo(skater: Skater) {
-  return { carrierId: skater.id, position: skater.position };
+  return { carrierId: skater.id, position: skater.position, turnsHeld: 0 };
 }
 
 // Drops the puck on a random empty cell close to `near`, widening the search in the
@@ -470,7 +516,7 @@ function knockLoose(state: GameState, near: Position, radius: number): GameState
   return {
     ...state,
     rngState: random.nextState,
-    puck: { carrierId: null, position: cells[Math.floor(random.value * cells.length)] },
+    puck: loosePuckAt(cells[Math.floor(random.value * cells.length)]),
   };
 }
 
@@ -506,14 +552,8 @@ function applyShot(state: GameState, isOneTimer = false): GameState {
       ...rolled,
       ...report('shot', isOneTimer ? `${nameOf(shooter)} scores on the one-timer!` : `${nameOf(shooter)} scores!`),
       score,
-      phase: won ? 'game-over' : 'faceoff',
-      winner: won ? shooter.team : null,
-      skaters: lineUpForFaceoff(),
-      puck: { carrierId: null, position: { col: CENTER_COL, row: CENTER_ROW } },
-      roll: null,
-      points: 0,
-      actionUsed: false,
-      faceoffRolls: null,
+      ...faceoffAt(CENTER_ICE),
+      ...(won ? { phase: 'game-over', winner: shooter.team } : {}),
     };
   }
   const goalie = goalieOf(state, opponentOf(shooter.team));
@@ -565,11 +605,47 @@ function applyBrace(state: GameState): GameState {
 }
 
 // --- Turn flow -----------------------------------------------------------------------------
+function loosePuckAt(position: Position): Puck {
+  return { carrierId: null, position, turnsHeld: 0 };
+}
+
+// Everything that resets when play stops and both teams line up again.
+function faceoffAt(dot: Position) {
+  return {
+    phase: 'faceoff' as const,
+    skaters: lineUpForFaceoff(dot),
+    puck: loosePuckAt(dot),
+    roll: null,
+    points: 0,
+    actionUsed: false,
+    faceoffRolls: null,
+  };
+}
+
+function endTurn(state: GameState): GameState {
+  if (state.phase !== 'skate') {
+    return state;
+  }
+  const carrier = carrierOf(state);
+  if (!carrier || turnsUntilFrozen(state) !== 1) {
+    return startTurn(state, opponentOf(state.turn));
+  }
+  // Frozen. Restarting in the same end is what makes this a punishment: freeze it by your own
+  // net and the other team is one won faceoff from a shot.
+  return {
+    ...state,
+    ...faceoffAt(faceoffDotFor(carrier.position)),
+    lastContest: null,
+    log: [...state.log, `Whistle! ${nameOf(carrier)} held on too long and froze the puck.`],
+  };
+}
+
 function startTurn(state: GameState, turn: Team): GameState {
   return {
     ...state,
     phase: 'roll',
     turn,
+    puck: carrierOf(state)?.team === turn ? { ...state.puck, turnsHeld: state.puck.turnsHeld + 1 } : state.puck,
     roll: null,
     points: 0,
     actionUsed: false,
@@ -654,7 +730,7 @@ export function reduceGameState(state: GameState, action: GameAction): GameState
     case 'brace':
       return applyBrace(state);
     case 'end-turn':
-      return state.phase === 'skate' ? startTurn(state, opponentOf(state.turn)) : state;
+      return endTurn(state);
     case 'new-game':
       return createInitialState(action.seed);
   }

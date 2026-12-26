@@ -43,7 +43,13 @@ export type Skater = {
 };
 
 // When carried, `position` always equals the carrier's position.
-export type Puck = { carrierId: string | null; position: Position };
+export type Puck = {
+  carrierId: string | null;
+  position: Position;
+  // How many of their team's turns the carrier has started with the puck already theirs. So 0
+  // for the rest of the turn they got it in, and back to 0 whenever it changes hands.
+  turnsHeld: number;
+};
 
 // --- Contests: any dice roll that decides a pass, shot or check -----------------------
 export type Modifier = { label: string; value: number };
@@ -73,7 +79,7 @@ export type ContestReport = {
 
 // faceoff -> roll -> skate -> (end turn) -> roll -> skate -> ...
 //    ^                  |
-//    +------ goal ------+----> game-over
+//    +-- goal/whistle --+----> game-over
 export type Phase = 'faceoff' | 'roll' | 'skate' | 'game-over';
 
 export type GameState = {

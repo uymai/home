@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BRACE_BONUS,
   FORWARD_FREE_STEPS,
+  FREEZE_AFTER_TURNS,
   GOALS_TO_WIN,
   canBrace,
   carrierOf,
@@ -16,6 +17,7 @@ import {
   reduceGameState,
   shotContest,
   stepCost,
+  turnsUntilFrozen,
 } from './engine';
 import { contestChance } from './dice';
 import { isInCrease, isNetCell, isPlayableCell } from './rink';
@@ -28,12 +30,13 @@ type Setup = {
   actionUsed?: boolean;
   carrier?: string | null;
   puckAt?: Position;
+  turnsHeld?: number;
   at?: Record<string, Position>;
   seed?: string;
 };
 
 // Every skater not mentioned in `at` stays where the faceoff put them.
-function board({ turn = 'home', points = 10, actionUsed = false, carrier = null, puckAt, at = {}, seed = 'board' }: Setup): GameState {
+function board({ turn = 'home', points = 10, actionUsed = false, carrier = null, puckAt, turnsHeld = 0, at = {}, seed = 'board' }: Setup): GameState {
   const base = createInitialState(seed);
   const skaters = base.skaters.map((skater) => ({ ...skater, position: at[skater.id] ?? skater.position }));
   const carrying = skaters.find((skater) => skater.id === carrier);
@@ -45,7 +48,7 @@ function board({ turn = 'home', points = 10, actionUsed = false, carrier = null,
     roll: points,
     actionUsed,
     skaters,
-    puck: { carrierId: carrier, position: carrying?.position ?? puckAt ?? { col: 20, row: 8 } },
+    puck: { carrierId: carrier, position: carrying?.position ?? puckAt ?? { col: 20, row: 8 }, turnsHeld },
   };
 }
 
@@ -197,7 +200,7 @@ describe('skating', () => {
 
   it('carries the puck along, and scoops up a loose one', () => {
     const carrying = reduceGameState(board({ carrier: 'home-c' }), { type: 'step', skaterId: 'home-c', direction: 'N' });
-    expect(carrying.puck).toEqual({ carrierId: 'home-c', position: { col: 19, row: 7 } });
+    expect(carrying.puck).toMatchObject({ carrierId: 'home-c', position: { col: 19, row: 7 } });
     const scooped = reduceGameState(board({ puckAt: { col: 20, row: 8 } }), { type: 'step', skaterId: 'home-c', direction: 'E' });
     expect(scooped.puck.carrierId).toBe('home-c');
   });
@@ -233,7 +236,7 @@ describe('checking', () => {
 
   it('takes the puck on a win and leaves it on a loss, costing a point and the action either way', () => {
     const won = untilOutcome(setup, check, (state) => state.lastContest!.success);
-    expect(won.puck).toEqual({ carrierId: 'home-c', position: { col: 19, row: 8 } });
+    expect(won.puck).toMatchObject({ carrierId: 'home-c', position: { col: 19, row: 8 } });
     const lost = untilOutcome(setup, check, (state) => !state.lastContest!.success);
     expect(lost.puck.carrierId).toBe('away-c');
     for (const state of [won, lost]) {
@@ -285,7 +288,7 @@ describe('passing', () => {
 
   it('arrives on a success', () => {
     const state = untilOutcome(setup, pass, (next) => next.lastContest!.success);
-    expect(state.puck).toEqual({ carrierId: 'home-lw', position: find(state, 'home-lw').position });
+    expect(state.puck).toMatchObject({ carrierId: 'home-lw', position: find(state, 'home-lw').position });
   });
 
   it('is picked off by a defender in the lane, or goes loose if nobody is there', () => {
@@ -331,7 +334,7 @@ describe('shooting', () => {
     const state = untilOutcome(setup, { type: 'shoot' }, (next) => next.lastContest!.success);
     expect(state.score).toEqual({ home: 1, away: 0 });
     expect(state.phase).toBe('faceoff');
-    expect(state.puck).toEqual({ carrierId: null, position: { col: 20, row: 8 } });
+    expect(state.puck).toMatchObject({ carrierId: null, position: { col: 20, row: 8 } });
     expect(find(state, 'home-c').position).toEqual({ col: 19, row: 8 });
   });
 
@@ -571,6 +574,119 @@ describe('ending a turn', () => {
     const next = reduceGameState(tired, { type: 'end-turn' });
     expect(next).toMatchObject({ turn: 'away', phase: 'roll', points: 0, actionUsed: false, roll: null });
     expect(find(next, 'home-lw').freeSteps).toBe(FORWARD_FREE_STEPS);
+  });
+});
+
+describe('freezing the puck', () => {
+  const passTurn = (state: GameState) => reduceGameState(state, { type: 'end-turn' });
+  const roll = (state: GameState) => reduceGameState(state, { type: 'roll' });
+  // Ends the holder's turn, then the opponent's, and rolls for the holder's next one.
+  const fullRound = (state: GameState) => roll(passTurn(roll(passTurn(state))));
+
+  it('makes shots, passes and holding on all worse the longer you have had the puck', () => {
+    const slot: Setup = { carrier: 'home-c', at: { 'home-c': { col: 33, row: 8 }, 'away-c': { col: 34, row: 9 } } };
+    const odds = (turnsHeld: number) => {
+      const mine = board({ ...slot, turnsHeld });
+      const theirs = board({ ...slot, turnsHeld, turn: 'away' });
+      return {
+        shot: contestChance(shotContest(mine)!),
+        pass: contestChance(passContest(mine, 'home-ld')!),
+        stolen: contestChance(checkContest(theirs, 'away-c')!),
+      };
+    };
+    expect(odds(1)).toEqual(odds(0));
+    for (let turns = 2; turns <= FREEZE_AFTER_TURNS; turns += 1) {
+      expect(odds(turns).shot).toBeLessThan(odds(turns - 1).shot);
+      expect(odds(turns).pass).toBeLessThan(odds(turns - 1).pass);
+      expect(odds(turns).stolen).toBeGreaterThan(odds(turns - 1).stolen);
+    }
+  });
+
+  it('counts turns the holder starts with the puck, not the one they got it in', () => {
+    let state = passTurn(board({ carrier: 'home-c' }));
+    expect(state.puck.turnsHeld).toBe(0);
+    state = passTurn(roll(state));
+    expect(state.puck.turnsHeld).toBe(1);
+    state = reduceGameState(roll(state), { type: 'step', skaterId: 'home-c', direction: 'N' });
+    expect(state.puck.turnsHeld).toBe(1);
+  });
+
+  it('warms up again for whoever gets the puck next', () => {
+    const passed = untilOutcome({ carrier: 'home-c', turnsHeld: 2 }, { type: 'pass', targetId: 'home-lw' }, (next) => next.lastContest!.success);
+    expect(passed.puck).toMatchObject({ carrierId: 'home-lw', turnsHeld: 0 });
+    const stolen = untilOutcome(
+      { carrier: 'away-c', turnsHeld: 2, at: { 'away-c': { col: 20, row: 8 } } },
+      { type: 'check', skaterId: 'home-c' },
+      (next) => next.lastContest!.success,
+    );
+    expect(stolen.puck).toMatchObject({ carrierId: 'home-c', turnsHeld: 0 });
+  });
+
+  it('gives a one-timer receiver a fresh puck, so only the pass is cold', () => {
+    const setup: Setup = { carrier: 'home-c', turnsHeld: 2, at: { 'home-c': { col: 33, row: 4 }, 'home-lw': { col: 33, row: 12 } } };
+    const labels = (contest: Contest) => contest.attack.modifiers.filter(({ value }) => value !== 0).map(({ label }) => label);
+    const { pass, shot } = oneTimerContests(board(setup), 'home-lw')!;
+    expect(labels(pass)).toContain('Cold hands');
+    expect(labels(shot)).not.toContain('Cold hands');
+  });
+
+  it('blows the whistle when one player holds on too long', () => {
+    let state = board({ carrier: 'home-c' });
+    for (let turn = 1; turn <= FREEZE_AFTER_TURNS; turn += 1) {
+      state = fullRound(state);
+      expect(state.phase).toBe('skate');
+    }
+    state = passTurn(state);
+    expect(state.phase).toBe('faceoff');
+    expect(state.puck.carrierId).toBeNull();
+    expect(state.log.at(-1)).toMatch(/froze/i);
+  });
+
+  it('gives a goalie one turn to move the puck, even with nobody able to reach them', () => {
+    // The only two cells a goalie can be checked from, both taken by teammates.
+    const at = { 'home-ld': { col: 1, row: 7 }, 'home-rd': { col: 1, row: 9 } };
+    const saved = board({ turn: 'away', carrier: 'home-g', at });
+    const theirTurn = roll(passTurn(saved));
+    expect(theirTurn.phase).toBe('skate');
+    expect(turnsUntilFrozen(theirTurn)).toBe(1);
+    expect(passContest(theirTurn, 'home-c')).not.toBeNull();
+    const whistle = passTurn(theirTurn);
+    expect(whistle.phase).toBe('faceoff');
+    expect(whistle.puck.position.col).toBe(6);
+  });
+
+  it('still lets you pass back to your goalie without an instant whistle', () => {
+    const back = untilOutcome({ carrier: 'home-ld' }, { type: 'pass', targetId: 'home-g' }, (next) => next.lastContest!.success);
+    expect(passTurn(back).phase).toBe('roll');
+  });
+
+  describe('decides where the faceoff is', () => {
+    const whistleAt = (cell: Position) =>
+      passTurn(board({ carrier: 'home-c', turnsHeld: FREEZE_AFTER_TURNS, at: { 'home-c': cell, 'away-c': { col: 20, row: 8 } } }));
+
+    it('at the nearest dot in the zone it was frozen in, or center ice in between', () => {
+      expect(whistleAt({ col: 5, row: 5 }).puck.position).toEqual({ col: 6, row: 4 });
+      expect(whistleAt({ col: 5, row: 11 }).puck.position).toEqual({ col: 6, row: 12 });
+      expect(whistleAt({ col: 35, row: 5 }).puck.position).toEqual({ col: 34, row: 4 });
+      expect(whistleAt({ col: 18, row: 5 }).puck.position).toEqual({ col: 20, row: 8 });
+    });
+
+    it('with both teams legally lined up and the centers at the dot', () => {
+      for (const cell of [{ col: 5, row: 5 }, { col: 5, row: 11 }, { col: 35, row: 5 }, { col: 35, row: 11 }, { col: 18, row: 5 }]) {
+        const state = whistleAt(cell);
+        expectSaneBoard(state);
+        const dot = state.puck.position;
+        expect(find(state, 'home-c').position).toEqual({ col: dot.col - 1, row: dot.row });
+        expect(find(state, 'away-c').position).toEqual({ col: dot.col + 1, row: dot.row });
+        const dropped = reduceGameState(state, { type: 'drop-puck' });
+        expect(dropped.puck).toMatchObject({ carrierId: `${dropped.turn}-c`, turnsHeld: 1 });
+      }
+    });
+
+    it('leaves the score alone', () => {
+      const state = { ...board({ carrier: 'home-c', turnsHeld: FREEZE_AFTER_TURNS }), score: { home: 1, away: 2 } };
+      expect(passTurn(state).score).toEqual({ home: 1, away: 2 });
+    });
   });
 });
 

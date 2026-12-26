@@ -96,6 +96,21 @@ export function directionDelta(direction: Direction): { dc: number; dr: number }
   return DIRECTION_DELTAS[direction];
 }
 
+// The dot to restart from when play is stopped at `position`: the nearer of the two in that
+// end of the ice, or center ice if it was between the blue lines.
+export function faceoffDotFor(position: Position): Position {
+  const { x, y } = cellCenterFt(position);
+  const [leftBlueLine, rightBlueLine] = BLUE_LINE_X_FT;
+  if (x >= leftBlueLine && x <= rightBlueLine) {
+    return { col: CENTER_COL, row: CENTER_ROW };
+  }
+  const distanceTo = (circle: FaceoffCircle) => Math.hypot(circle.x - x, circle.y - y);
+  const nearest = FACEOFF_CIRCLES.filter((circle) => circle.x < leftBlueLine === x < leftBlueLine && circle.color === 'red').reduce(
+    (best, circle) => (distanceTo(circle) < distanceTo(best) ? circle : best),
+  );
+  return { col: Math.floor(nearest.x / FEET_PER_CELL), row: Math.floor(nearest.y / FEET_PER_CELL) };
+}
+
 // --- Nets and creases ------------------------------------------------------------------
 export const NET_WIDTH_FT = 6;
 
