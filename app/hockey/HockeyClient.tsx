@@ -315,7 +315,7 @@ export default function HockeyClient() {
           <section ref={controlsRef} tabIndex={-1} inert={isBehindResult} aria-label="Controls" className={`h-72 shrink-0 outline-none ${styles.controls}`}>
             {!unseenContest && isSkating && (
               <ActionPanel
-                key={`${state.turn}-${state.actionUsed}`}
+                key={`${state.turn}-${state.actionUsed}-${carrier?.id}`}
                 state={state}
                 selected={selected}
                 onSelect={setPickedId}
@@ -377,9 +377,13 @@ export default function HockeyClient() {
               <li>C is your center, LW and RW are wings, LD and RD are defense, and G is the goalie.</li>
               <li>First to {GOALS_TO_WIN} goals wins. Home attacks right, Away attacks left.</li>
               <li>Roll a d20 for movement points, or a d10 right after a faceoff. Spend them on as many of your players as you like.</li>
-              <li>You get one action a turn: pass, shoot, check, or protect the puck. Protecting makes the carrier harder to check until your next turn.</li>
+              <li>You get one action a turn: a passing play, a shot, a check, or protecting the puck, which makes the carrier harder to check until your next turn.</li>
               <li>
-                A one-timer is a pass and a shot in one action, for a teammate past the red line. The goalie is still set for the passer, so
+                A passing play can be as many passes as you like, 1 point each, as long as they connect. Skate players into position in between.
+                Once you have passed, the only shot you can take is a one-timer.
+              </li>
+              <li>
+                A one-timer is a pass that gets shot straight away, by a teammate past the red line. It can finish a passing play. The goalie is still set for the passer, so
                 go cross-ice.
               </li>
               <li>The more points you have left when you act, the better your odds.</li>

@@ -105,7 +105,10 @@ export default function ActionPanel({ state, selected, onSelect, onAction }: Pro
   const isTapIn = shot !== null && state.actionUsed;
 
   let hint: string | null = null;
-  if (!shot && passes.length === 0 && checks.length === 0) {
+  if (state.passingOpen && passes.length > 0) {
+    // A one-timer needs two points: one for the pass and one for the shot.
+    hint = state.points > 1 ? 'Nice pass! Keep it moving, or finish with a one-timer.' : 'Nice pass! You have the points for one more.';
+  } else if (!shot && passes.length === 0 && checks.length === 0) {
     // A tap-in costs a point, so don't promise one to a team that has none left.
     if (state.reboundLive && !carrier && state.points > 0) hint = 'Rebound! Get to it for a tap-in.';
     else if (!carrier) hint = 'Skate over the loose puck to pick it up.';
@@ -120,7 +123,7 @@ export default function ActionPanel({ state, selected, onSelect, onAction }: Pro
         <strong className={TEAM_TEXT[state.turn]}>
           {TEAM_NAMES[state.turn]}: {state.points} point{state.points === 1 ? '' : 's'} left
         </strong>
-        {!state.actionUsed && state.points > 0 && <span className="text-sm">+{legsBonus(state.points)} if you act now</span>}
+        {(!state.actionUsed || state.passingOpen) && state.points > 0 && <span className="text-sm">+{legsBonus(state.points)} if you act now</span>}
       </p>
 
       {openMenu === 'main' && (

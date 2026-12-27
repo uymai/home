@@ -390,6 +390,68 @@ describe('passing', () => {
   });
 });
 
+describe('passing plays', () => {
+  const breakout: Setup = {
+    carrier: 'home-ld',
+    points: 12,
+    at: { 'home-ld': { col: 8, row: 5 }, 'home-c': { col: 17, row: 5 }, 'home-lw': { col: 26, row: 4 }, 'away-c': { col: 20, row: 11 } },
+  };
+  const toCenter: GameAction = { type: 'pass', targetId: 'home-c' };
+  const connected = (state: GameState) => state.lastContest!.success;
+  const afterOne = () => untilOutcome(breakout, toCenter, connected);
+  // Rolls the same moment with many seeds until the action comes out the way the test needs.
+  const until = (state: GameState, action: GameAction, wanted: (next: GameState) => boolean) => {
+    for (let i = 0; i < 500; i += 1) {
+      const next = reduceGameState({ ...state, rngState: i * 7919 }, action);
+      if (wanted(next)) return next;
+    }
+    throw new Error('No seed produced the wanted outcome');
+  };
+
+  it('go from defense to center to winger, a point at a time', () => {
+    const second = until(afterOne(), { type: 'pass', targetId: 'home-lw' }, connected);
+    expect(second.puck.carrierId).toBe('home-lw');
+    expect(second.points).toBe(10);
+    expect(second.turn).toBe('home');
+  });
+
+  it('let players skate into position between passes, and allow a give-and-go', () => {
+    const moved = reduceGameState(afterOne(), { type: 'step', skaterId: 'home-ld', direction: 'E' });
+    expect(passContest(moved, 'home-lw')).not.toBeNull();
+    expect(until(moved, { type: 'pass', targetId: 'home-ld' }, connected).puck.carrierId).toBe('home-ld');
+  });
+
+  it('can finish with a one-timer, but not an ordinary shot or a brace', () => {
+    const second = until(afterOne(), { type: 'pass', targetId: 'home-lw' }, connected);
+    expect(shotContest(second)).toBeNull();
+    expect(canBrace(second)).toBe(false);
+    const inFront = { ...second, skaters: second.skaters.map((skater) => (skater.id === 'home-c' ? { ...skater, position: { col: 33, row: 9 } } : skater)) };
+    expect(oneTimerContests(inFront, 'home-c')).not.toBeNull();
+    const goal = until(inFront, { type: 'one-timer', targetId: 'home-c' }, (next) => next.score.home === 1);
+    expect(goal).toMatchObject({ phase: 'faceoff', passingOpen: false });
+  });
+
+  it('end when a pass misses, even if a teammate gets to the loose puck', () => {
+    const missed = until(afterOne(), { type: 'pass', targetId: 'home-lw' }, (next) => next.puck.carrierId === null);
+    expect(missed.passingOpen).toBe(false);
+    const recovered = { ...missed, puck: { ...missed.puck, carrierId: 'home-lw' } };
+    expect(passContest(recovered, 'home-c')).toBeNull();
+  });
+
+  it('end when the points run out, when a one-timer is stopped, and when the turn is over', () => {
+    expect(passContest({ ...afterOne(), points: 0 }, 'home-lw')).toBeNull();
+    const close = { ...afterOne(), skaters: afterOne().skaters.map((skater) => (skater.id === 'home-lw' ? { ...skater, position: { col: 33, row: 6 } } : skater)) };
+    const saved = until(close, { type: 'one-timer', targetId: 'home-lw' }, (next) => next.lastContest!.kind === 'shot' && !next.lastContest!.success);
+    expect(saved.passingOpen).toBe(false);
+    expect(reduceGameState(afterOne(), { type: 'end-turn' }).passingOpen).toBe(false);
+  });
+
+  it('cannot start once the action went on something else', () => {
+    const braced = reduceGameState(board(breakout), { type: 'brace' });
+    expect(passContest(braced, 'home-c')).toBeNull();
+  });
+});
+
 describe('shooting', () => {
   const setup: Setup = { carrier: 'home-c', at: { 'home-c': { col: 32, row: 8 } }, points: 10 };
   const chance = (extra: Setup) => contestChance(shotContest(board({ ...setup, ...extra }))!);

@@ -94,8 +94,10 @@ export type GameState = {
   // This turn's movement: what was rolled, and what is left to spend.
   roll: number | null;
   points: number;
-  // Each turn allows one action (pass, shoot, one-timer, check or protect the puck).
+  // Each turn allows one action: a shot, a check, protecting the puck, or a passing play.
   actionUsed: boolean;
+  // A passing play is under way: every pass this turn has connected, so another is allowed.
+  passingOpen: boolean;
   // The goalie has kicked out a rebound this turn and nobody has tapped it back in yet.
   reboundLive: boolean;
   score: Record<Team, number>;

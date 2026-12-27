@@ -5,11 +5,12 @@
 // so callers can test `next === state` to see that nothing happened. No React in here,
 // which is what lets engine.test.ts play whole games without a browser.
 //
-// A turn goes: roll a d20 (a d10 after a faceoff) for movement points, spend them skating any of your players,
-// and at some point use your one action (pass, shoot, check, protect the puck, or a one-timer,
-// which is a pass and a shot rolled into one). Points you
-// haven't spent yet are "fresh legs" and make that action more likely to work, so the
-// whole game is a trade between getting closer and acting early.
+// A turn goes: roll a d20 (a d10 after a faceoff) for movement points, spend them skating any
+// of your players, and at some point use your one action: a shot, a check, protecting the puck,
+// or a passing play. A passing play is as many passes as connect, and can end in a one-timer,
+// which is a pass and a shot rolled into one. Points you haven't spent yet are "fresh legs" and
+// make an action more likely to work, so the whole game is a trade between getting closer and
+// acting early.
 import { contestChance, generateSeed, hashSeed, nextRandom, resolveContest, rollDie } from './dice';
 import {
   CENTER_COL,
@@ -203,6 +204,7 @@ export function createInitialState(seed: string = generateSeed()): GameState {
     roll: null,
     points: 0,
     actionUsed: false,
+    passingOpen: false,
     reboundLive: false,
     score: { home: 0, away: 0 },
     winner: null,
@@ -314,6 +316,12 @@ function canAct(state: GameState): boolean {
   return state.phase === 'skate' && !state.actionUsed && state.points > 0;
 }
 
+// A passing play counts as one action however many passes it takes, so completing one leaves
+// the door open for the next. Each pass costs a point and has to connect, which is the limit.
+function canPass(state: GameState): boolean {
+  return canAct(state) || (state.phase === 'skate' && state.passingOpen && state.points > 0);
+}
+
 // A tap-in is the one exception to one action a turn: shoot, get to your own rebound, and
 // shoot again. The action must already be used, or it would just be an ordinary shot. Only
 // this turn's team can have picked the puck up since, so whoever has it earned it.
@@ -365,7 +373,7 @@ function pressureOn(state: GameState, skater: Skater, alreadyCounted: Skater[]):
 export function passContest(state: GameState, targetId: string): Contest | null {
   const passer = carrierOf(state);
   const target = skaterById(state, targetId);
-  if (!canAct(state) || !passer || !target || passer.team !== state.turn || target.team !== passer.team || target.id === passer.id) {
+  if (!canPass(state) || !passer || !target || passer.team !== state.turn || target.team !== passer.team || target.id === passer.id) {
     return null;
   }
   const inLane = interceptors(state, passer, target);
@@ -449,7 +457,8 @@ export function oneTimerContests(state: GameState, targetId: string): OneTimerCo
   }
   // The pass costs a point, so the shot gets slightly less from fresh legs. If that was the
   // last point there is nothing left to shoot with and shotContest says no.
-  const shot = shotContest({ ...state, points: state.points - 1, puck: givePuckTo(target) }, true);
+  // Clearing `actionUsed` is for a one-timer that finishes a longer passing play.
+  const shot = shotContest({ ...state, actionUsed: false, points: state.points - 1, puck: givePuckTo(target) }, true);
   return shot && { pass, shot };
 }
 
@@ -509,7 +518,7 @@ export function canBrace(state: GameState): boolean {
 // Bookkeeping shared by every rolled action: roll it, charge a point, use up the action.
 function rollAction(state: GameState, contest: Contest) {
   const result = resolveContest(contest, state.rngState);
-  const rolled: GameState = { ...state, rngState: result.nextState, points: state.points - 1, actionUsed: true };
+  const rolled: GameState = { ...state, rngState: result.nextState, points: state.points - 1, actionUsed: true, passingOpen: false };
   const report = (kind: ContestReport['kind'], headline: string) => ({
     lastContest: { kind, headline, success: result.success, contest, result },
     log: [...state.log, `${headline} (${result.attackTotal} vs ${result.defendTotal})`],
@@ -556,7 +565,7 @@ function applyPass(state: GameState, targetId: string): GameState {
   }
   const { result, rolled, report } = rollAction(state, contest);
   if (result.success) {
-    return { ...rolled, puck: givePuckTo(target), ...report('pass', `${nameOf(passer)} finds ${nameOf(target)}.`) };
+    return { ...rolled, passingOpen: true, puck: givePuckTo(target), ...report('pass', `${nameOf(passer)} finds ${nameOf(target)}.`) };
   }
   const [thief] = interceptors(state, passer, target);
   if (thief) {
@@ -658,6 +667,7 @@ function faceoffAt(dot: Position) {
     roll: null,
     points: 0,
     actionUsed: false,
+    passingOpen: false,
     reboundLive: false,
     faceoffRolls: null,
   };
@@ -690,6 +700,7 @@ function startTurn(state: GameState, turn: Team): GameState {
     roll: null,
     points: 0,
     actionUsed: false,
+    passingOpen: false,
     reboundLive: false,
     // Only the incoming team is refreshed, so a brace survives the opponent's turn, which
     // is the whole point of bracing.

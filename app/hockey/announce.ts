@@ -38,6 +38,7 @@ export function announcement(state: GameState, selected: Skater): string {
       return [
         `${team} has ${state.points} point${state.points === 1 ? '' : 's'} left.`,
         `Selected: ${skaterDescription(state, selected)}.`,
+        ...(state.passingOpen && state.points > 0 ? ['You can pass again.'] : []),
         ...(carrierOf(state) ? [] : [`The puck is loose: ${locationName(state.puck.position)}.`]),
         ...(turnsUntilFrozen(state) === 1 ? ['The puck freezes if they still have it when this turn ends.'] : []),
       ].join(' ');
