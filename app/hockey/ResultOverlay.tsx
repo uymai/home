@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import DiceReport from './DiceReport';
 import styles from './hockey.module.css';
 import { TEAM_BACKGROUND } from './teamStyles';
@@ -6,6 +6,10 @@ import { ContestReport, ContestSide, DieRoll, Team } from './types';
 
 // Long enough to feel like a roll, short enough not to be waiting around.
 const TUMBLE_MS = 900;
+// A pass that connects closes by itself, so a long passing play keeps moving. This is long
+// enough to read the result, which the controls then repeat.
+const PASS_TUMBLE_MS = 600;
+const PASS_RESULT_MS = 1200;
 
 const WORDS: Record<ContestReport['kind'], { suspense: string; attacker: string; defender: string }> = {
   pass: { suspense: 'The pass is away…', attacker: 'Passer', defender: 'Needs' },
@@ -50,13 +54,26 @@ type Props = {
 // ending away. Give it a new `key` for each contest so the dice roll again.
 export default function ResultOverlay({ report, goal, onContinue }: Props) {
   const [revealed, setRevealed] = useState(false);
+  // Opening the maths means they want to read it, so stop the clock.
+  const [isReading, setIsReading] = useState(false);
   // Move keyboard and screen reader users here straight away. Continue takes over once it shows.
   const overlayRef = useRef<HTMLDivElement>(null);
   useEffect(() => overlayRef.current?.focus({ preventScroll: true }), []);
   useEffect(() => {
-    const timer = setTimeout(() => setRevealed(true), TUMBLE_MS);
+    const timer = setTimeout(() => setRevealed(true), report.kind === 'pass' ? PASS_TUMBLE_MS : TUMBLE_MS);
     return () => clearTimeout(timer);
-  }, []);
+  }, [report.kind]);
+
+  const closesItself = revealed && !isReading && report.kind === 'pass' && report.success;
+  // The parent passes a new function every render, which mustn't restart the clock.
+  const close = useEffectEvent(onContinue);
+  useEffect(() => {
+    if (!closesItself) {
+      return;
+    }
+    const timer = setTimeout(() => close(), PASS_RESULT_MS);
+    return () => clearTimeout(timer);
+  }, [closesItself]);
 
   const { result, contest } = report;
   const words = WORDS[report.kind];
@@ -105,14 +122,17 @@ export default function ResultOverlay({ report, goal, onContinue }: Props) {
               <p className="relative font-semibold">A tie goes to the {words.attacker.toLowerCase()}!</p>
             )}
             {/* Opening the maths shouldn't count as a tap to continue. */}
-            <details className="relative max-w-md text-sm" onClick={(event) => event.stopPropagation()}>
+            <details className="relative max-w-md text-sm" onClick={(event) => event.stopPropagation()} onToggle={() => setIsReading(true)}>
               <summary className="cursor-pointer px-3 py-2 underline">Why?</summary>
               <DiceReport report={report} />
             </details>
-            {/* No handler of its own: the click bubbles up to the container. */}
-            <button type="button" autoFocus className="relative rounded-lg border-2 border-current px-6 py-2 font-semibold">
-              Continue
-            </button>
+            {/* No handler of its own: the click bubbles up to the container. Left out when the
+                screen is about to close, or a tap aimed at it could land on the ice instead. */}
+            {!closesItself && (
+              <button type="button" autoFocus={!isReading} className="relative rounded-lg border-2 border-current px-6 py-2 font-semibold">
+                Continue
+              </button>
+            )}
           </>
         )}
       </div>

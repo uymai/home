@@ -9,7 +9,8 @@ import {
   KNOCKED_LOOSE_CELLS,
   canBrace,
   isOffside,
-  stepGoesOffside,
+  skateRoutes,
+  DEFENSE_FAR_STEP_COST,
   carrierOf,
   checkContest,
   createInitialState,
@@ -230,6 +231,98 @@ describe('skating', () => {
   });
 });
 
+describe('skating to a spot', () => {
+  const routeTo = (state: GameState, skaterId: string, { col, row }: Position) =>
+    skateRoutes(state, skaterId).find(({ to }) => to.col === col && to.row === row);
+
+  it('gets there in one go, for the same price as stepping', () => {
+    const state = board({ points: 10, at: { 'home-lw': { col: 12, row: 3 } } });
+    const to = { col: 17, row: 5 };
+    // Five steps, the first two of them free.
+    expect(routeTo(state, 'home-lw', to)!.cost).toBe(3);
+    const next = reduceGameState(state, { type: 'skate', skaterId: 'home-lw', to });
+    expect(find(next, 'home-lw')).toMatchObject({ position: to, freeSteps: 0 });
+    expect(next.points).toBe(7);
+  });
+
+  it('offers exactly the next squares a single step could reach', () => {
+    const state = board({ points: 1, at: { 'home-ld': { col: 20, row: 3 } } });
+    // One point, and past the red line costs a defenseman two.
+    expect(skateRoutes(state, 'home-ld')).toHaveLength(legalSteps(state, 'home-ld').length);
+    expect(routeTo(state, 'home-ld', { col: 21, row: 3 })).toBeUndefined();
+  });
+
+  it('goes around players instead of through them', () => {
+    const wall = { 'away-c': { col: 15, row: 2 }, 'away-lw': { col: 15, row: 3 }, 'away-rw': { col: 15, row: 4 } };
+    const state = board({ points: 12, at: { 'home-ld': { col: 14, row: 3 }, ...wall } });
+    expect(routeTo(state, 'home-ld', { col: 16, row: 3 })!.cost).toBe(4);
+  });
+
+  it('charges a defenseman double for the part past the red line', () => {
+    const state = board({ points: 12, at: { 'home-ld': { col: 18, row: 3 } } });
+    expect(routeTo(state, 'home-ld', { col: 22, row: 5 })!.cost).toBe(2 + 2 * DEFENSE_FAR_STEP_COST);
+  });
+
+  it('picks the cheapest of several equally short ways there', () => {
+    const cost = (from: Position, to: Position) => routeTo(board({ points: 12, at: { 'home-ld': from } }), 'home-ld', to)!.cost;
+    // Five steps either way. Heading out over the red line, cross it last; coming back, first.
+    expect(cost({ col: 20, row: 2 }, { col: 21, row: 7 })).toBe(4 + DEFENSE_FAR_STEP_COST);
+    expect(cost({ col: 21, row: 2 }, { col: 20, row: 7 })).toBe(5);
+  });
+
+  it('picks up a loose puck at the end, and carries one along', () => {
+    const state = board({ points: 10, puckAt: { col: 16, row: 3 }, at: { 'home-ld': { col: 12, row: 3 } } });
+    const scooped = reduceGameState(state, { type: 'skate', skaterId: 'home-ld', to: { col: 16, row: 3 } });
+    expect(scooped.puck.carrierId).toBe('home-ld');
+    const carried = reduceGameState(scooped, { type: 'skate', skaterId: 'home-ld', to: { col: 18, row: 5 } });
+    expect(carried.puck.position).toEqual({ col: 18, row: 5 });
+  });
+
+  it('refuses anywhere out of reach, and anyone who is not yours', () => {
+    const state = board({ points: 3 });
+    expect(reduceGameState(state, { type: 'skate', skaterId: 'home-ld', to: { col: 35, row: 8 } })).toBe(state);
+    expect(reduceGameState(state, { type: 'skate', skaterId: 'home-ld', to: find(state, 'home-ld').position })).toBe(state);
+    expect(skateRoutes(state, 'away-ld')).toEqual([]);
+    expect(skateRoutes({ ...state, phase: 'roll' }, 'home-ld')).toEqual([]);
+  });
+
+  it('warns who each spot would put offside: the skater, or the teammates a carrier leaves behind', () => {
+    const state = board({ carrier: 'home-c', points: 10, at: { 'home-c': { col: 27, row: 8 }, 'home-lw': { col: 32, row: 3 }, 'home-rw': { col: 24, row: 14 } } });
+    expect(routeTo(state, 'home-c', { col: 26, row: 8 })!.offside).toEqual([]);
+    expect(routeTo(state, 'home-c', { col: 25, row: 8 })!.offside).toEqual(['LW']);
+    expect(routeTo(state, 'home-rw', { col: 27, row: 14 })!.offside).toEqual([]);
+    const outside = board({ carrier: 'home-c', points: 10, at: { 'home-c': { col: 22, row: 8 }, 'home-rw': { col: 24, row: 14 } } });
+    expect(routeTo(outside, 'home-rw', { col: 25, row: 14 })!.offside).toEqual([]);
+    expect(routeTo(outside, 'home-rw', { col: 27, row: 14 })!.offside).toEqual(['RW']);
+    // Not the left wing, who is offside already.
+    const oneAlready = board({ carrier: 'home-c', points: 10, at: { 'home-c': { col: 22, row: 8 }, 'home-lw': { col: 32, row: 3 }, 'home-rw': { col: 24, row: 14 } } });
+    expect(routeTo(oneAlready, 'home-rw', { col: 27, row: 14 })!.offside).toEqual(['RW']);
+  });
+});
+
+describe('undoing a skate', () => {
+  const start = board({ points: 10, puckAt: { col: 16, row: 3 }, at: { 'home-ld': { col: 12, row: 3 } } });
+
+  it('takes back one move at a time, points and puck included', () => {
+    const once = reduceGameState(start, { type: 'skate', skaterId: 'home-ld', to: { col: 16, row: 3 } });
+    const twice = reduceGameState(once, { type: 'step', skaterId: 'home-ld', direction: 'E' });
+    expect(reduceGameState(twice, { type: 'undo' })).toEqual(once);
+    const back = reduceGameState(reduceGameState(twice, { type: 'undo' }), { type: 'undo' });
+    expect(back).toEqual(start);
+    expect(reduceGameState(back, { type: 'undo' })).toBe(back);
+  });
+
+  it('stops at anything that rolled dice or changed whose turn it is', () => {
+    const state = board({ carrier: 'home-c', points: 10 });
+    const moved = reduceGameState(state, { type: 'step', skaterId: 'home-c', direction: 'W' });
+    for (const action of [{ type: 'pass', targetId: 'home-ld' }, { type: 'brace' }, { type: 'end-turn' }] as GameAction[]) {
+      const next = reduceGameState(moved, action);
+      expect(next).not.toBe(moved);
+      expect(reduceGameState(next, { type: 'undo' })).toBe(next);
+    }
+  });
+});
+
 describe('fresh legs', () => {
   it('never decreases as points go up', () => {
     for (let points = 1; points <= 20; points += 1) {
@@ -424,11 +517,8 @@ describe('offside', () => {
 
   it('never applies to the carrier, or to anyone who follows the puck in', () => {
     let state = board({ carrier: 'home-c', points: 20, at: { 'home-c': { col: 25, row: 8 }, 'home-rw': { col: 25, row: 10 } } });
-    const early = find(state, 'home-rw');
-    expect(stepGoesOffside(state, early, { col: 26, row: 10 })).toBe(true);
-    expect(stepGoesOffside(state, find(state, 'home-c'), { col: 26, row: 8 })).toBe(false);
+    expect(find(step(state, 'home-rw', 'E'), 'home-rw').offside).toBe(true);
     state = step(state, 'home-c', 'E');
-    expect(stepGoesOffside(state, early, { col: 26, row: 10 })).toBe(false);
     state = step(state, 'home-rw', 'E');
     expect(state.skaters.filter(({ offside }) => offside)).toEqual([]);
   });
@@ -454,6 +544,55 @@ describe('offside', () => {
     const state = board({ turn: 'away', carrier: 'away-c', at: { 'away-c': { col: 16, row: 8 }, 'away-lw': { col: 6, row: 8 }, 'away-rw': { col: 15, row: 4 } } });
     expect(passContest(state, 'away-lw')).toBeNull();
     expect(passContest(state, 'away-rw')).not.toBeNull();
+  });
+
+  it('catches them when a pass takes the puck out, even if it comes straight back in', () => {
+    const out = untilOutcome(
+      { carrier: 'home-c', points: 20, at: { 'home-c': { col: 28, row: 8 }, 'home-lw': { col: 25, row: 8 }, 'home-rw': { col: 32, row: 12 } } },
+      { type: 'pass', targetId: 'home-lw' },
+      (next) => next.puck.carrierId === 'home-lw',
+    );
+    const backIn = step(out, 'home-lw', 'E');
+    expect(find(backIn, 'home-rw').offside).toBe(true);
+    expect(find(backIn, 'home-c').offside).toBe(true);
+    expect(find(backIn, 'home-lw').offside).toBe(false);
+  });
+
+  it('catches them on a one-timer too, so they cannot tap in the rebound', () => {
+    const rebound = untilOutcome(
+      { carrier: 'home-c', points: 20, at: { 'home-c': { col: 32, row: 12 }, 'home-rw': { col: 35, row: 5 }, 'home-lw': { col: 25, row: 8 } } },
+      { type: 'one-timer', targetId: 'home-lw' },
+      (next) => next.reboundLive,
+    );
+    expect(find(rebound, 'home-rw').offside).toBe(true);
+    expect(find(rebound, 'home-c').offside).toBe(true);
+  });
+
+  it('is cured for a checker who steals the puck, because now they have it', () => {
+    const setup: Setup = { carrier: 'away-c', points: 20, at: { 'away-c': { col: 25, row: 8 }, 'home-lw': { col: 26, row: 8 } } };
+    expect(find(board(setup), 'home-lw').offside).toBe(true);
+    const stolen = untilOutcome(setup, { type: 'check', skaterId: 'home-lw' }, (next) => next.puck.carrierId === 'home-lw');
+    expect(find(stolen, 'home-lw').offside).toBe(false);
+  });
+
+  it('does not stop you picking off the other team\'s pass', () => {
+    const setup: Setup = {
+      turn: 'away',
+      carrier: 'away-c',
+      at: { 'away-c': { col: 25, row: 8 }, 'home-lw': { col: 26, row: 8 }, 'away-ld': { col: 29, row: 8 }, 'home-c': { col: 10, row: 2 } },
+    };
+    expect(find(board(setup), 'home-lw').offside).toBe(true);
+    const picked = untilOutcome(setup, { type: 'pass', targetId: 'away-ld' }, (next) => next.puck.carrierId === 'home-lw');
+    expect(find(picked, 'home-lw').offside).toBe(false);
+  });
+
+  it('covers a loose puck just inside the line, unless you cross with it already in the zone', () => {
+    // The puck is over the line already, so following it in is fine.
+    expect(legalSteps(board({ puckAt: { col: 26, row: 8 }, at: { 'home-lw': { col: 25, row: 8 } } }), 'home-lw')).toContain('E');
+    // The puck is on the line and so is the way out: stepping back onto it puts them onside.
+    const state = board({ puckAt: { col: 25, row: 8 }, at: { 'home-lw': { col: 26, row: 8 } } });
+    expect(find(state, 'home-lw').offside).toBe(true);
+    expect(legalSteps(state, 'home-lw')).toContain('W');
   });
 
   it('is forgotten at a faceoff', () => {
@@ -542,6 +681,15 @@ describe('shooting', () => {
   it('gets harder from further out and with bodies in the lane', () => {
     expect(chance({ at: { 'home-c': { col: 23, row: 8 } } })).toBeLessThan(chance({}));
     expect(chance({ at: { 'home-c': { col: 32, row: 8 }, 'away-ld': { col: 35, row: 8 } } })).toBeLessThan(chance({}));
+  });
+
+  it('is harder still from outside the attacking zone, so it pays to carry the puck in', () => {
+    const from = (col: number) => shotContest(board({ carrier: 'home-c', at: { 'home-c': { col, row: 8 } } }))!;
+    const longShot = (contest: Contest) => contest.defend.modifiers.find(({ label }) => label === 'Long shot')?.value ?? 0;
+    expect(longShot(from(26))).toBe(0);
+    expect(longShot(from(25))).toBeGreaterThan(0);
+    // One step over the line helps by more than one step anywhere else.
+    expect(contestChance(from(26)) - contestChance(from(25))).toBeGreaterThan(contestChance(from(27)) - contestChance(from(26)));
   });
 
   it('gets harder when the goalie is well positioned', () => {

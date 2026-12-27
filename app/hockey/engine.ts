@@ -49,6 +49,7 @@ import {
   Profile,
   ProfileId,
   Puck,
+  SkateRoute,
   Skater,
   Team,
 } from './types';
@@ -74,6 +75,9 @@ const SHOT_CELLS_PER_PENALTY = 1;
 // Any closer than this and distance no longer matters.
 const SHOT_POINT_BLANK_CELLS = 4;
 const SHOT_BLOCK_PENALTY = 3;
+// On top of distance, for a shot from outside the attacking zone. Without it the best plan is to
+// stand a winger on the blue line and never bother carrying the puck in.
+const LONG_SHOT_PENALTY = 2;
 // Goalie position slides between these: net wide open, to net completely covered.
 const GOALIE_OPEN_NET = -4;
 const GOALIE_FULL_COVER = 5;
@@ -87,7 +91,7 @@ export const FREEZE_AFTER_TURNS = 3;
 // Goalies are the hardest player to check, so they get far less time.
 export const GOALIE_FREEZE_AFTER_TURNS = 1;
 // Shooters get one too, so a clean look from in close is better than even.
-const SHOOTER_BONUS = 4;
+const SHOOTER_BONUS = 5;
 // Shooting from level with the goal line, where there is almost no net to see.
 const SHARP_ANGLE_PENALTY = 8;
 // Per opponent right beside the shooter, the passer, or the player being passed to.
@@ -212,6 +216,7 @@ export function createInitialState(seed: string = generateSeed()): GameState {
     winner: null,
     faceoffRolls: null,
     lastContest: null,
+    undo: null,
     log: [`New game. First to ${GOALS_TO_WIN} goals wins.`],
   };
 }
@@ -261,17 +266,13 @@ function isOpenIce(state: GameState, cell: Position): boolean {
 // The puck has to cross the blue line before the attackers do. Anyone who got there first can't
 // take a pass or pick up a loose puck until they have skated back out, even if the puck has
 // caught up with them in the meantime. That is what stops a winger waiting by the net all game.
-// They can still throw a check, because chasing the puck out of the zone is good defense.
+// They can still throw a check or pick off the other team's pass, because chasing the puck out of
+// the zone is good defense. Winning it that way makes them the carrier, who is never offside.
 export function isOffside(state: GameState, skater: Skater): boolean {
   if (skater.id === state.puck.carrierId || !isInAttackingZone(skater.position, skater.team)) {
     return false;
   }
   return skater.offside || !isInAttackingZone(state.puck.position, skater.team);
-}
-
-// Would this step put them offside? For warning players before they take it.
-export function stepGoesOffside(state: GameState, skater: Skater, to: Position): boolean {
-  return !isOffside(state, skater) && isOffside(state, { ...skater, position: to });
 }
 
 // Remembers who is offside. Runs after every action, because a step, a pass or a steal can all
@@ -332,6 +333,57 @@ function applyStep(state: GameState, skaterId: string, direction: Direction): Ga
     puck: isCarrier ? { ...state.puck, position: to } : scoops ? { carrierId: skater.id, position: to, turnsHeld: 0, justWon: true } : state.puck,
     log: scoops ? [...state.log, `${nameOf(skater)} picks up the loose puck.`] : state.log,
   };
+}
+
+// Everywhere this skater could get to this turn, each by its cheapest route, for tapping a far
+// spot instead of every square on the way. This is Dijkstra's shortest path search: always take
+// the cheapest spot found so far, call it settled, then see where one more step leads. The steps
+// are real ones, so a route can never do anything that stepping by hand could not.
+export function skateRoutes(state: GameState, skaterId: string): SkateRoute[] {
+  const start = skaterById(state, skaterId);
+  if (!start) {
+    return [];
+  }
+  type Stop = { game: GameState; skater: Skater; length: number };
+  const cellKey = ({ col, row }: Position) => row * RINK_COLS + col;
+  // Points come first. Between equally cheap routes the shorter line wins, so nobody zigzags.
+  const price = (spent: number, length: number) => spent * 1000 + length;
+  const priceOf = (stop: Stop) => price(state.points - stop.game.points, stop.length);
+
+  const open = new Map<number, Stop>([[cellKey(start.position), { game: state, skater: start, length: 0 }]]);
+  const settled = new Map<number, Stop>();
+  while (open.size > 0) {
+    const [key, stop] = [...open].reduce((best, entry) => (priceOf(entry[1]) < priceOf(best[1]) ? entry : best));
+    open.delete(key);
+    settled.set(key, stop);
+    for (const direction of DIRECTIONS) {
+      const to = stepTarget(stop.skater, direction);
+      const known = open.get(cellKey(to));
+      const length = stop.length + distanceInCells(stop.skater.position, to);
+      const spent = state.points - stop.game.points + stepCost(stop.skater, to);
+      if (settled.has(cellKey(to)) || (known && priceOf(known) <= price(spent, length))) {
+        continue;
+      }
+      const stepped = applyStep(stop.game, skaterId, direction);
+      if (stepped !== stop.game) {
+        const game = markOffside(stepped);
+        open.set(cellKey(to), { game, skater: skaterById(game, skaterId)!, length });
+      }
+    }
+  }
+  settled.delete(cellKey(start.position));
+
+  const wasOffside = state.skaters.filter((skater) => isOffside(state, skater)).map(({ id }) => id);
+  return [...settled.values()].map(({ game, skater }) => ({
+    to: skater.position,
+    cost: state.points - game.points,
+    offside: game.skaters.filter(({ id, team, offside }) => offside && team === start.team && !wasOffside.includes(id)).map(({ label }) => label),
+    arrival: game,
+  }));
+}
+
+function applySkate(state: GameState, skaterId: string, to: Position): GameState {
+  return skateRoutes(state, skaterId).find((route) => isSameCell(route.to, to))?.arrival ?? state;
 }
 
 // --- Actions: pass, shoot, check, protect the puck -----------------------------------------
@@ -465,6 +517,7 @@ export function shotContest(state: GameState, isOneTimer = false): Contest | nul
       modifiers: [
         { label: 'Goalie position', value: Math.round(GOALIE_OPEN_NET + covered * (GOALIE_FULL_COVER - GOALIE_OPEN_NET)) },
         { label: 'Distance', value: distancePenalty },
+        { label: 'Long shot', value: isInAttackingZone(shooter.position, shooter.team) ? 0 : LONG_SHOT_PENALTY },
         // 1 - cosine is how much the net appears to shrink from the side: hardly at all at
         // first, then very quickly as you approach the goal line.
         { label: 'Sharp angle', value: Math.round((1 - Math.cos(shotAngle(shooter.position, shooter.team))) * SHARP_ANGLE_PENALTY) },
@@ -644,8 +697,9 @@ function applyOneTimer(state: GameState, targetId: string): GameState {
   if (!passed.lastContest?.success) {
     return passed;
   }
-  // The pass used up the turn's action; hand it back just long enough to take the shot.
-  const shot = applyShot({ ...passed, actionUsed: false }, true);
+  // The pass used up the turn's action; hand it back just long enough to take the shot. Offside
+  // has to be checked in between, in case the pass took the puck out of the zone.
+  const shot = applyShot({ ...markOffside(passed), actionUsed: false }, true);
   return { ...shot, lastContest: shot.lastContest && { ...shot.lastContest, setup: passed.lastContest } };
 }
 
@@ -803,12 +857,21 @@ function rollForPoints(state: GameState): GameState {
 
 // The single entry point HockeyClient.tsx sends every action through.
 export function reduceGameState(state: GameState, action: GameAction): GameState {
+  if (action.type === 'undo') {
+    return state.undo ?? state;
+  }
   const next = applyAction(state, action);
   // An illegal action has to hand back the very same object, so leave that one alone.
-  return next === state ? state : markOffside(next);
+  if (next === state) {
+    return state;
+  }
+  // Skating can be taken back, because it rolls no dice and so gives nothing away. Everything
+  // else is final.
+  const isSkating = action.type === 'step' || action.type === 'skate';
+  return { ...markOffside(next), undo: isSkating ? state : null };
 }
 
-function applyAction(state: GameState, action: GameAction): GameState {
+function applyAction(state: GameState, action: Exclude<GameAction, { type: 'undo' }>): GameState {
   switch (action.type) {
     case 'drop-puck':
       return dropPuck(state);
@@ -816,6 +879,8 @@ function applyAction(state: GameState, action: GameAction): GameState {
       return rollForPoints(state);
     case 'step':
       return applyStep(state, action.skaterId, action.direction);
+    case 'skate':
+      return applySkate(state, action.skaterId, action.to);
     case 'pass':
       return applyPass(state, action.targetId);
     case 'shoot':

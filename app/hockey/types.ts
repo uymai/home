@@ -86,6 +86,16 @@ export type ContestReport = {
 //    +-- goal/whistle --+----> game-over
 export type Phase = 'faceoff' | 'roll' | 'skate' | 'game-over';
 
+// One spot a skater could get to right now, by the cheapest way there.
+export type SkateRoute = {
+  to: Position;
+  cost: number;
+  // Labels of teammates who would end up offside because of it, the skater included.
+  offside: string[];
+  // The game as it would be on arrival.
+  arrival: GameState;
+};
+
 export type GameState = {
   seed: string;
   rngState: number;
@@ -106,6 +116,8 @@ export type GameState = {
   winner: Team | null;
   faceoffRolls: Record<Team, number> | null;
   lastContest: ContestReport | null;
+  // The game as it was before the last bit of skating, or null if there is nothing to take back.
+  undo: GameState | null;
   log: string[];
 };
 
@@ -113,6 +125,8 @@ export type GameAction =
   | { type: 'drop-puck' }
   | { type: 'roll' }
   | { type: 'step'; skaterId: string; direction: Direction }
+  | { type: 'skate'; skaterId: string; to: Position }
+  | { type: 'undo' }
   | { type: 'pass'; targetId: string }
   | { type: 'shoot' }
   | { type: 'one-timer'; targetId: string }

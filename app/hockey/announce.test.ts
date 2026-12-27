@@ -43,6 +43,15 @@ describe('announcement', () => {
     expect(announcement(moved, find(moved, carrier.id))).not.toBe(before);
   });
 
+  it('says who has the puck after a pass, once, and that another pass is allowed', () => {
+    const headline = 'Home C finds Home LW.';
+    const passed: GameState = { ...skate, points: 5, actionUsed: true, passingOpen: true, undo: null, lastContest: { headline } as GameState['lastContest'] };
+    expect(announcement(passed, carrier)).toContain(headline);
+    expect(announcement(passed, carrier)).toContain('You can pass again.');
+    expect(announcement({ ...passed, undo: skate }, carrier)).not.toContain(headline);
+    expect(announcement({ ...passed, passingOpen: false }, carrier)).not.toContain(headline);
+  });
+
   it('says where a loose puck is and warns when it is about to freeze', () => {
     const loose: GameState = { ...skate, puck: { ...skate.puck, carrierId: null, position: { col: 30, row: 4 } } };
     expect(announcement(loose, carrier)).toContain('The puck is loose: right end, column 31, row 5.');

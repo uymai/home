@@ -12,6 +12,7 @@ import {
   distanceToPathInCells,
   isAdjacent,
   isInAttackingHalf,
+  isInAttackingZone,
   isInCrease,
   isNetCell,
   isPlayableCell,
@@ -114,6 +115,13 @@ describe('halves', () => {
     expect(isInAttackingHalf({ col: 19, row: 8 }, 'away')).toBe(true);
     expect(isInAttackingHalf({ col: 20, row: 8 }, 'home')).toBe(false);
     expect(isInAttackingHalf({ col: 20, row: 8 }, 'away')).toBe(false);
+  });
+
+  it('starts the attacking zone just past the blue line, mirrored for each team', () => {
+    expect(isInAttackingZone({ col: 25, row: 8 }, 'home')).toBe(false);
+    expect(isInAttackingZone({ col: 26, row: 8 }, 'home')).toBe(true);
+    expect(isInAttackingZone({ col: 15, row: 8 }, 'away')).toBe(false);
+    expect(isInAttackingZone({ col: 14, row: 8 }, 'away')).toBe(true);
   });
 });
 

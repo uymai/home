@@ -37,6 +37,9 @@ export function announcement(state: GameState, selected: Skater): string {
       return state.winner ? `${TEAM_NAMES[state.winner]} wins the game.` : '';
     case 'skate':
       return [
+        // A completed pass is worth repeating, because its screen closes by itself. Once is
+        // enough though, not again after every bit of skating.
+        ...(state.passingOpen && !state.undo && state.lastContest ? [state.lastContest.headline] : []),
         `${team} has ${state.points} point${state.points === 1 ? '' : 's'} left.`,
         `Selected: ${skaterDescription(state, selected)}.`,
         ...(state.passingOpen && state.points > 0 ? ['You can pass again.'] : []),

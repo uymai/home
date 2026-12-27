@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { contestChance } from './dice';
 import {
   BRACE_BONUS,
@@ -38,15 +39,20 @@ function percent(chance: number): string {
 // These don't depend on where anyone is standing, so they'd be noise on the buttons.
 const NOT_ABOUT_POSITION = ['Fresh legs', 'Base', 'Puck control', 'Shooter'];
 
+// Only the ones that matter most fit on a button. The dice screen lists them all under "Why?".
+const REASONS_SHOWN = 2;
+
 // Why these odds: each modifier from the acting player's side, so minus is always bad.
 function reasons({ attack, defend }: Contest): string {
   return [...attack.modifiers, ...defend.modifiers.map(({ label, value }) => ({ label, value: -value }))]
     .filter(({ label, value }) => value !== 0 && !NOT_ABOUT_POSITION.includes(label))
+    .sort((a, b) => Math.abs(b.value) - Math.abs(a.value))
+    .slice(0, REASONS_SHOWN)
     .map(({ label, value }) => `${label} ${value > 0 ? '+' : '−'}${Math.abs(value)}`)
     .join(', ');
 }
 
-function ActionButton({ label, note, color, onClick }: { label: string; note?: string; color: string; onClick: () => void }) {
+function ActionButton({ label, note, color, onClick }: { label: string; note?: ReactNode; color: string; onClick: () => void }) {
   return (
     <button type="button" onClick={onClick} className={`${BUTTON} ${color} min-h-12 leading-tight`}>
       {label}
@@ -56,9 +62,15 @@ function ActionButton({ label, note, color, onClick }: { label: string; note?: s
 }
 
 // One line under the player chips: whatever is most useful to know about this skater now.
-function skaterNote(state: GameState, selected: Skater): string {
+function skaterNote(state: GameState, selected: Skater, willBeOffside: string[]): string {
   if (isOffside(state, selected)) {
-    return 'Offside! No passes until they skate back to the blue line.';
+    return 'Offside: got in ahead of the puck. Skate back to the blue line to play it.';
+  }
+  if (willBeOffside.includes(selected.label)) {
+    return '! is offside: the puck has to cross the blue line first.';
+  }
+  if (willBeOffside.length > 0) {
+    return `! takes the puck out of the zone and leaves ${willBeOffside.join(' and ')} offside.`;
   }
   const opponent = opponentOf(selected.team);
   const carrier = carrierOf(state);
@@ -66,19 +78,24 @@ function skaterNote(state: GameState, selected: Skater): string {
   if (selected.profileId === 'goalie' && carrier?.team !== selected.team && isInFrontOfGoalLine(state.puck.position, opponent)) {
     return `The puck can see ${percent(openNetFraction(state.puck.position, selected.position, opponent))} of your net from there.`;
   }
+  if (selected.freeSteps > 0) {
+    return `${selected.freeSteps} free step${selected.freeSteps === 1 ? '' : 's'}. Tap a green square.`;
+  }
   return profileOf(selected).perk;
 }
 
 type Props = {
   state: GameState;
   selected: Skater;
+  // Who would be put offside by one of the squares right next to the selected skater.
+  willBeOffside: string[];
   onSelect: (skaterId: string) => void;
   onAction: (action: GameAction) => void;
 };
 
 // Everything the current player can do on their turn, apart from skating itself, which is done
 // by tapping the ice. Mounted fresh for each turn and after each action, so `menu` resets.
-export default function ActionPanel({ state, selected, onSelect, onAction }: Props) {
+export default function ActionPanel({ state, selected, willBeOffside, onSelect, onAction }: Props) {
   // Passes and one-timers each need a target, so they open a second list instead of filling
   // the panel with a button per teammate.
   const [menu, setMenu] = useState<'main' | 'pass' | 'one-timer'>('main');
@@ -111,11 +128,12 @@ export default function ActionPanel({ state, selected, onSelect, onAction }: Pro
 
   let hint: string | null = null;
   if (state.passingOpen && passes.length > 0) {
-    // A one-timer needs two points: one for the pass and one for the shot.
-    hint = state.points > 1 ? 'Nice pass! Keep it moving, or finish with a one-timer.' : 'Nice pass! You have the points for one more.';
+    hint = `${state.lastContest?.headline ?? ''} ${oneTimers.length > 0 ? 'Keep it moving, or finish with a one-timer.' : state.points > 1 ? 'Skate, or pass again.' : 'You have the points for one more.'}`;
   } else if (!shot && passes.length === 0 && checks.length === 0) {
     // A tap-in costs a point, so don't promise one to a team that has none left.
-    if (state.reboundLive && !carrier && state.points > 0) hint = 'Rebound! Get to it for a tap-in.';
+    // Offside players can't touch a loose puck, and the line about the skater already says so.
+    if (!carrier && isOffside(state, selected)) hint = 'Pick someone else to go and get the puck.';
+    else if (state.reboundLive && !carrier && state.points > 0) hint = 'Rebound! Get to it for a tap-in.';
     else if (!carrier) hint = 'Skate over the loose puck to pick it up.';
     else if (state.actionUsed) hint = 'Action used. You can still skate.';
     else if (state.points === 0) hint = 'No points left to act with.';
@@ -126,9 +144,9 @@ export default function ActionPanel({ state, selected, onSelect, onAction }: Pro
     <div ref={panelRef} tabIndex={-1} {...focusRescue} className="flex h-full flex-col gap-2 outline-none">
       <p className="flex flex-wrap items-baseline justify-between gap-x-2">
         <strong className={TEAM_TEXT[state.turn]}>
-          {TEAM_NAMES[state.turn]}: {state.points} point{state.points === 1 ? '' : 's'} left
+          {TEAM_NAMES[state.turn]} <span aria-hidden>{state.turn === 'home' ? '→' : '←'}</span> {state.points} point{state.points === 1 ? '' : 's'} left
         </strong>
-        {(!state.actionUsed || state.passingOpen) && state.points > 0 && <span className="text-sm">+{legsBonus(state.points)} if you act now</span>}
+        {(!state.actionUsed || state.passingOpen) && state.points > 0 && <span className="text-sm">Act now: +{legsBonus(state.points)}<span className="max-[22rem]:sr-only"> to roll</span></span>}
       </p>
 
       {openMenu === 'main' && (
@@ -147,7 +165,7 @@ export default function ActionPanel({ state, selected, onSelect, onAction }: Pro
               >
                 {skater.label}
                 {skater.id === carrier?.id && ' ●'}
-                {isOffside(state, skater) && <span className="text-amber-700 dark:text-amber-400"> !</span>}
+                {isOffside(state, skater) && <span className="text-amber-800 dark:text-amber-400"> !</span>}
               </button>
             ))}
           </div>
@@ -159,7 +177,7 @@ export default function ActionPanel({ state, selected, onSelect, onAction }: Pro
           ) : (
             <p className="text-sm text-gray-600 dark:text-gray-400">
               <strong>{POSITION_NAMES[selected.label]}.</strong>{' '}
-              {selected.freeSteps > 0 && !isOffside(state, selected) ? `${selected.freeSteps} free step${selected.freeSteps === 1 ? '' : 's'}. Tap a green square to skate.` : skaterNote(state, selected)}
+              {skaterNote(state, selected, willBeOffside)}
             </p>
           )}
         </>
@@ -188,8 +206,8 @@ export default function ActionPanel({ state, selected, onSelect, onAction }: Pro
               />
             ))}
             {passes.length > 0 && <ActionButton label="Pass…" note={best(passes)} color="bg-sky-700" onClick={() => setMenu('pass')} />}
-            {braceAllowed && <ActionButton label="Protect puck" note={`+${BRACE_BONUS} if they check you`} color="bg-slate-600" onClick={() => onAction({ type: 'brace' })} />}
-            {hint && <p className="flex items-center text-sm text-gray-600 dark:text-gray-400">{hint}</p>}
+            {braceAllowed && <ActionButton label="Protect puck" note={`Costs 1. +${BRACE_BONUS} if checked`} color="bg-slate-600" onClick={() => onAction({ type: 'brace' })} />}
+            {hint && <p className="col-span-2 text-sm text-gray-600 dark:text-gray-400">{hint}</p>}
           </div>
         )}
 
@@ -205,19 +223,25 @@ export default function ActionPanel({ state, selected, onSelect, onAction }: Pro
                   onClick={() => onAction({ type: 'pass', targetId: skater.id })}
                 />
               ))}
+            {openMenu === 'one-timer' && <p className="col-span-2 text-sm">Pass it and they shoot first time. Both rolls have to work.</p>}
             {openMenu === 'one-timer' &&
               oneTimers.map(({ skater, contests, chance }) => (
                 <ActionButton
                   key={skater.id}
                   label={`One-timer ${skater.label} · ${percent(chance)}`}
-                  note={`Shot: ${reasons(contests.shot)}`}
+                  note={
+                    <>
+                      <span className="block">Pass {percent(contestChance(contests.pass))}: {reasons(contests.pass) || 'clear'}</span>
+                      <span className="block">Shot {percent(contestChance(contests.shot))}: {reasons(contests.shot) || 'clear'}</span>
+                    </>
+                  }
                   color="bg-red-700"
                   onClick={() => onAction({ type: 'one-timer', targetId: skater.id })}
                 />
               ))}
             {offside.length > 0 && (
-              <p className="flex items-center text-sm text-gray-600 dark:text-gray-400">
-                Can&apos;t pass to {offside.join(' or ')}: offside.
+              <p className="col-span-2 text-sm text-gray-600 dark:text-gray-400">
+                {offside.join(' and ')} got in ahead of the puck (offside). Skate back to the blue line first.
               </p>
             )}
           </div>
@@ -225,7 +249,10 @@ export default function ActionPanel({ state, selected, onSelect, onAction }: Pro
       </div>
 
       {openMenu === 'main' ? (
-        <ActionButton label="End turn" color="bg-emerald-700 shrink-0" onClick={() => onAction({ type: 'end-turn' })} />
+        <div className="flex shrink-0 gap-2">
+          {state.undo && <ActionButton label="Undo" color="bg-slate-600" onClick={() => onAction({ type: 'undo' })} />}
+          <ActionButton label="End turn" color="bg-emerald-700 flex-1" onClick={() => onAction({ type: 'end-turn' })} />
+        </div>
       ) : (
         <ActionButton label="Back" color="bg-slate-600 shrink-0" onClick={() => setMenu('main')} />
       )}

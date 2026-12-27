@@ -1,13 +1,14 @@
 'use client';
 
 import { useEffect, useReducer, useRef, useState } from 'react';
-import type { PointerEvent as ReactPointerEvent } from 'react';
+import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
 import Link from 'next/link';
 import ActionPanel from './ActionPanel';
 import MiniMap from './MiniMap';
 import NewGameButton from './NewGameButton';
 import ResultOverlay from './ResultOverlay';
 import RinkSurface from './RinkSurface';
+import SkateRange from './SkateRange';
 import { announcement, skaterDescription } from './announce';
 import {
   FREEZE_AFTER_TURNS,
@@ -18,17 +19,14 @@ import {
   carrierOf,
   createInitialState,
   isOffside,
-  legalSteps,
   movementDie,
   reduceGameState,
-  stepCost,
-  stepGoesOffside,
-  stepTarget,
+  skateRoutes,
 } from './engine';
-import { FEET_PER_CELL, RINK_LENGTH_FT, RINK_WIDTH_FT, cellCenterFt, distanceInCells } from './rink';
+import { DIRECTIONS, FEET_PER_CELL, RINK_LENGTH_FT, RINK_WIDTH_FT, cellCenterFt, directionDelta, distanceInCells, isAdjacent } from './rink';
 import styles from './hockey.module.css';
 import { BUTTON, TEAM_TEXT, TEAM_TOKEN } from './teamStyles';
-import { ContestReport, Direction, GameAction, GameState, Skater } from './types';
+import { ContestReport, Direction, GameAction, GameState, Position, Skater } from './types';
 import { useFocusRescue } from './useFocusRescue';
 
 const DIRECTION_NAMES: Record<Direction, string> = {
@@ -64,17 +62,24 @@ type DragState = {
 };
 
 // Who to select when the player hasn't picked anyone: their puck carrier, or else their
-// closest skater to the puck.
+// closest skater to the puck. Offside players can't touch it, so only pick one as a last resort.
 function defaultSkater(state: GameState): Skater {
   const carrier = carrierOf(state);
   if (carrier?.team === state.turn) {
     return carrier;
   }
-  return state.skaters
-    .filter((skater) => skater.team === state.turn && skater.profileId !== 'goalie')
-    .reduce((best, skater) =>
-      distanceInCells(skater.position, state.puck.position) < distanceInCells(best.position, state.puck.position) ? skater : best,
-    );
+  const skaters = state.skaters.filter((skater) => skater.team === state.turn && skater.profileId !== 'goalie');
+  const onside = skaters.filter((skater) => !isOffside(state, skater));
+  return (onside.length > 0 ? onside : skaters).reduce((best, skater) =>
+    distanceInCells(skater.position, state.puck.position) < distanceInCells(best.position, state.puck.position) ? skater : best,
+  );
+}
+
+function directionTo(from: Position, to: Position): Direction {
+  return DIRECTIONS.find((direction) => {
+    const { dc, dr } = directionDelta(direction);
+    return from.col + dc === to.col && from.row + dr === to.row;
+  })!;
 }
 
 export default function HockeyClient() {
@@ -94,13 +99,16 @@ export default function HockeyClient() {
   const isSkating = state.phase === 'skate';
   const carrier = carrierOf(state);
 
-  const takeStep = (direction: Direction) => {
+  const skateTo = (to: Position) => {
     setPickedId(selected.id);
-    dispatch({ type: 'step', skaterId: selected.id, direction });
+    dispatch({ type: 'skate', skaterId: selected.id, to });
   };
-  // After an action the puck may have moved, so let the default selection follow it.
+  // After an action the puck may have moved, so let the default selection follow it. Undoing
+  // keeps whoever was selected, since they are the one who just moved.
   const act = (action: GameAction) => {
-    setPickedId(null);
+    if (action.type !== 'undo') {
+      setPickedId(null);
+    }
     dispatch(action);
   };
 
@@ -194,7 +202,25 @@ export default function HockeyClient() {
     dragRef.current = null;
   };
 
-  const steps = isSkating && !unseenContest ? legalSteps(state, selected.id) : [];
+  const canSkate = isSkating && !unseenContest;
+  const routes = canSkate ? skateRoutes(state, selected.id) : [];
+  // The squares right next to the skater are real buttons, which is what makes skating work with
+  // a keyboard or screen reader. Hundreds more would make the page impossible to tab through, so
+  // farther squares are only painted, and a tap on the ice finds the one under the finger.
+  const nextSquares = routes.filter(({ to }) => isAdjacent(to, selected.position));
+  const willBeOffside = [...new Set(nextSquares.flatMap(({ offside }) => offside))];
+  const handleIceClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    // Buttons on the ice handle their own clicks, which then bubble up to here.
+    if ((event.target as Element).closest('button')) {
+      return;
+    }
+    const ice = event.currentTarget.getBoundingClientRect();
+    const col = Math.floor((event.clientX - ice.left) / cellPx);
+    const row = Math.floor((event.clientY - ice.top) / cellPx);
+    if (routes.some(({ to }) => to.col === col && to.row === row)) {
+      skateTo({ col, row });
+    }
+  };
   const puckCenter = cellCenterFt(state.puck.position);
   // A carried puck sits on the corner of its carrier's token instead of hiding under it.
   const puckOffset = carrier ? cellPx * 0.32 : 0;
@@ -256,30 +282,28 @@ export default function HockeyClient() {
             >
               {/* m-auto centers the rink when it is smaller than the box, and unlike the flexbox
                   centering classes it doesn't cut off the top and left when it is larger. */}
-              <div className="relative m-auto shrink-0" style={{ width: RINK_LENGTH_FT * pxPerFoot, height: RINK_WIDTH_FT * pxPerFoot }}>
+              <div className="relative m-auto shrink-0" onClick={handleIceClick} style={{ width: RINK_LENGTH_FT * pxPerFoot, height: RINK_WIDTH_FT * pxPerFoot }}>
                 <RinkSurface pxPerFoot={pxPerFoot} />
-                {/* Cells the selected skater can step to. Tap one to move there. */}
-                {steps.map((direction) => {
-                  const target = stepTarget(selected, direction);
-                  const cost = stepCost(selected, target);
-                  const goesOffside = stepGoesOffside(state, selected, target);
-                  return (
-                    <button
-                      key={direction}
-                      type="button"
-                      aria-label={`Skate ${DIRECTION_NAMES[direction]}, costs ${cost}${goesOffside ? ', goes offside' : ''}`}
-                      onClick={() => takeStep(direction)}
-                      className={`absolute rounded-md border-2 text-xs font-bold ${
-                        goesOffside
-                          ? 'border-dotted border-amber-700 bg-amber-400/40 text-amber-950 hover:bg-amber-400/70 dark:border-amber-400 dark:text-amber-100'
-                          : 'border-dashed border-emerald-600 bg-emerald-400/30 text-emerald-900 hover:bg-emerald-400/60 dark:text-emerald-100'
-                      }`}
-                      style={{ left: target.col * cellPx, top: target.row * cellPx, width: cellPx, height: cellPx }}
-                    >
-                      {goesOffside ? '!' : cost > 1 ? cost : ''}
-                    </button>
-                  );
-                })}
+                <SkateRange routes={routes.filter((route) => !nextSquares.includes(route))} cellPx={cellPx} />
+                {nextSquares.map(({ to, cost, offside }) => (
+                  <button
+                    key={directionTo(selected.position, to)}
+                    type="button"
+                    aria-label={`Skate ${DIRECTION_NAMES[directionTo(selected.position, to)]}, costs ${cost}${
+                      offside.length === 0 ? '' : offside.includes(selected.label) ? ', goes offside' : `, puts ${offside.join(' and ')} offside`
+                    }`}
+                    onClick={() => skateTo(to)}
+                    className={`absolute rounded-md border-2 text-xs font-bold ${
+                      offside.length > 0
+                        ? 'border-dotted border-amber-700 bg-amber-400/40 text-amber-950 hover:bg-amber-400/70 dark:border-amber-400 dark:text-amber-100'
+                        : 'border-dashed border-emerald-600 bg-emerald-400/30 text-emerald-900 hover:bg-emerald-400/60 dark:text-emerald-100'
+                    }`}
+                    style={{ left: to.col * cellPx, top: to.row * cellPx, width: cellPx, height: cellPx }}
+                  >
+                    {cost > 0 && cost}
+                    {offside.length > 0 && '!'}
+                  </button>
+                ))}
 
                 {state.skaters.map((skater) => {
                   const center = cellCenterFt(skater.position);
@@ -322,12 +346,13 @@ export default function HockeyClient() {
           </div>
 
           {/* A fixed height, so the ice doesn't jump around as the buttons change. */}
-          <section ref={controlsRef} tabIndex={-1} inert={isBehindResult} aria-label="Controls" className={`h-72 shrink-0 outline-none ${styles.controls}`}>
+          <section ref={controlsRef} tabIndex={-1} inert={isBehindResult} aria-label="Controls" className={`h-[clamp(18rem,46dvh,21rem)] shrink-0 outline-none ${styles.controls}`}>
             {!unseenContest && isSkating && (
               <ActionPanel
                 key={`${state.turn}-${state.actionUsed}-${carrier?.id}`}
                 state={state}
                 selected={selected}
+                willBeOffside={willBeOffside}
                 onSelect={setPickedId}
                 onAction={act}
               />
@@ -353,6 +378,7 @@ export default function HockeyClient() {
                       </p>
                     )}
                     <p className={`text-xl font-bold ${TEAM_TEXT[state.turn]}`}>{TEAM_NAMES[state.turn]}, you&apos;re up. Take the device and roll.</p>
+                    <p className="text-sm">{state.turn === 'home' ? 'You attack the net on the right →' : '← You attack the net on the left'}</p>
                     <button type="button" onClick={() => act({ type: 'roll' })} className={`${BUTTON} min-h-12 bg-emerald-700 px-6`}>
                       Roll d{movementDie(state)} for movement
                     </button>
@@ -394,14 +420,15 @@ export default function HockeyClient() {
               </li>
               <li>
                 Offside: the puck has to cross the blue line before your players do. Anyone who gets there first is marked ! and can&apos;t take
-                a pass or pick up a loose puck until they skate back out. Dotted amber squares would put a player offside.
+                a pass or pick up a loose puck until they skate back to the line. If the puck comes back out, everyone still in there is offside
+                too. They can still check, or pick off a pass. Dotted amber squares would put someone offside.
               </li>
               <li>
                 A one-timer is a pass that gets shot straight away, by a teammate past the red line. It can finish a passing play. The goalie is still set for the passer, so
                 go cross-ice.
               </li>
               <li>The more points you have left when you act, the better your odds.</li>
-              <li>Shots need to come from past the red line. Closer and straighter is better, with the goalie off your angle and nobody on you.</li>
+              <li>Shots need to come from past the red line. Closer and straighter is better, with the goalie off your angle and nobody on you. Shooting from outside the blue line costs extra.</li>
               <li>Passes suffer when you are pressured, your target is covered, or someone is in the lane.</li>
               <li>Check from between the carrier and the net, not from behind. Teammates closing in and the boards both help.</li>
               <li>
@@ -411,6 +438,7 @@ export default function HockeyClient() {
               <li>A big check win steals the puck. A narrow one knocks it loose, so keep some movement to chase it.</li>
               <li>Win the puck and you are +{JUST_WON_BONUS} against checks until your next turn, so it&apos;s hard to steal straight back.</li>
               <li>Get to your own rebound in the same turn and you can tap it in: the only second shot in the game.</li>
+              <li>Tap any colored square to skate there by the cheapest route. Undo takes back skating, but never dice.</li>
               <li>Skate over a loose puck to pick it up. Drag the ice to look around, or tap the small map to see all of it.</li>
             </ul>
           </div>
