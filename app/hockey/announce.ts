@@ -1,4 +1,4 @@
-import { TEAM_NAMES, carrierOf, movementDie, nameOf, profileOf, turnsUntilFrozen } from './engine';
+import { TEAM_NAMES, carrierOf, isOffside, movementDie, nameOf, profileOf, turnsUntilFrozen } from './engine';
 import { BLUE_LINE_X_FT, cellCenterFt } from './rink';
 import { GameState, Position, Skater } from './types';
 
@@ -19,6 +19,7 @@ export function skaterDescription(state: GameState, skater: Skater): string {
     locationName(skater.position),
     ...(state.puck.carrierId === skater.id ? ['has the puck'] : []),
     ...(skater.braced ? ['protecting it'] : []),
+    ...(isOffside(state, skater) ? ['offside'] : []),
   ].join(', ');
 }
 

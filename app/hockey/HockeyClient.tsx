@@ -17,10 +17,12 @@ import {
   TEAM_NAMES,
   carrierOf,
   createInitialState,
+  isOffside,
   legalSteps,
   movementDie,
   reduceGameState,
   stepCost,
+  stepGoesOffside,
   stepTarget,
 } from './engine';
 import { FEET_PER_CELL, RINK_LENGTH_FT, RINK_WIDTH_FT, cellCenterFt, distanceInCells } from './rink';
@@ -260,16 +262,21 @@ export default function HockeyClient() {
                 {steps.map((direction) => {
                   const target = stepTarget(selected, direction);
                   const cost = stepCost(selected, target);
+                  const goesOffside = stepGoesOffside(state, selected, target);
                   return (
                     <button
                       key={direction}
                       type="button"
-                      aria-label={`Skate ${DIRECTION_NAMES[direction]}, costs ${cost}`}
+                      aria-label={`Skate ${DIRECTION_NAMES[direction]}, costs ${cost}${goesOffside ? ', goes offside' : ''}`}
                       onClick={() => takeStep(direction)}
-                      className="absolute rounded-md border-2 border-dashed border-emerald-600 bg-emerald-400/30 text-xs font-bold text-emerald-900 hover:bg-emerald-400/60 dark:text-emerald-100"
+                      className={`absolute rounded-md border-2 text-xs font-bold ${
+                        goesOffside
+                          ? 'border-dotted border-amber-700 bg-amber-400/40 text-amber-950 hover:bg-amber-400/70 dark:border-amber-400 dark:text-amber-100'
+                          : 'border-dashed border-emerald-600 bg-emerald-400/30 text-emerald-900 hover:bg-emerald-400/60 dark:text-emerald-100'
+                      }`}
                       style={{ left: target.col * cellPx, top: target.row * cellPx, width: cellPx, height: cellPx }}
                     >
-                      {cost > 1 ? cost : ''}
+                      {goesOffside ? '!' : cost > 1 ? cost : ''}
                     </button>
                   );
                 })}
@@ -291,6 +298,9 @@ export default function HockeyClient() {
                       style={{ left: center.x * pxPerFoot, top: center.y * pxPerFoot, width: size, height: size, fontSize: size * 0.42 }}
                     >
                       {skater.label}
+                      {isOffside(state, skater) && (
+                        <span className="absolute -top-1/4 -right-1/4 flex h-3/5 w-3/5 items-center justify-center rounded-full bg-amber-300 text-black ring-1 ring-black">!</span>
+                      )}
                     </button>
                   );
                 })}
@@ -381,6 +391,10 @@ export default function HockeyClient() {
               <li>
                 A passing play can be as many passes as you like, 1 point each, as long as they connect. Skate players into position in between.
                 Once you have passed, the only shot you can take is a one-timer.
+              </li>
+              <li>
+                Offside: the puck has to cross the blue line before your players do. Anyone who gets there first is marked ! and can&apos;t take
+                a pass or pick up a loose puck until they skate back out. Dotted amber squares would put a player offside.
               </li>
               <li>
                 A one-timer is a pass that gets shot straight away, by a teammate past the red line. It can finish a passing play. The goalie is still set for the passer, so

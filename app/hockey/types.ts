@@ -40,6 +40,8 @@ export type Skater = {
   freeSteps: number;
   // Set by the `brace` action, "Protect puck" on screen; makes the puck harder to steal.
   braced: boolean;
+  // Got into the attacking zone before the puck, and hasn't been back out since.
+  offside: boolean;
 };
 
 // When carried, `position` always equals the carrier's position.

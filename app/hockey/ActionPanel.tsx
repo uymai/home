@@ -5,6 +5,7 @@ import {
   TEAM_NAMES,
   canBrace,
   carrierOf,
+  isOffside,
   checkContest,
   legsBonus,
   nameOf,
@@ -56,6 +57,9 @@ function ActionButton({ label, note, color, onClick }: { label: string; note?: s
 
 // One line under the player chips: whatever is most useful to know about this skater now.
 function skaterNote(state: GameState, selected: Skater): string {
+  if (isOffside(state, selected)) {
+    return 'Offside! No passes until they skate back to the blue line.';
+  }
   const opponent = opponentOf(selected.team);
   const carrier = carrierOf(state);
   // While moving a goalie, that is how much net the puck can currently see.
@@ -89,6 +93,7 @@ export default function ActionPanel({ state, selected, onSelect, onAction }: Pro
     const contest = passContest(state, skater.id);
     return contest ? [{ skater, contest, chance: contestChance(contest) }] : [];
   });
+  const offside = teammates.filter((skater) => isOffside(state, skater)).map(({ label }) => label);
   const oneTimers = teammates.flatMap((skater) => {
     const contests = oneTimerContests(state, skater.id);
     return contests ? [{ skater, contests, chance: oneTimerChance(contests) }] : [];
@@ -133,7 +138,7 @@ export default function ActionPanel({ state, selected, onSelect, onAction }: Pro
               <button
                 key={skater.id}
                 type="button"
-                aria-label={`Select ${POSITION_NAMES[skater.label]}${skater.id === carrier?.id ? ', has the puck' : ''}`}
+                aria-label={`Select ${POSITION_NAMES[skater.label]}${skater.id === carrier?.id ? ', has the puck' : ''}${isOffside(state, skater) ? ', offside' : ''}`}
                 aria-pressed={skater.id === selected.id}
                 onClick={() => onSelect(skater.id)}
                 className={`h-9 flex-1 rounded-lg border-2 text-sm font-bold ${
@@ -142,6 +147,7 @@ export default function ActionPanel({ state, selected, onSelect, onAction }: Pro
               >
                 {skater.label}
                 {skater.id === carrier?.id && ' ●'}
+                {isOffside(state, skater) && <span className="text-amber-700 dark:text-amber-400"> !</span>}
               </button>
             ))}
           </div>
@@ -153,7 +159,7 @@ export default function ActionPanel({ state, selected, onSelect, onAction }: Pro
           ) : (
             <p className="text-sm text-gray-600 dark:text-gray-400">
               <strong>{POSITION_NAMES[selected.label]}.</strong>{' '}
-              {selected.freeSteps > 0 ? `${selected.freeSteps} free step${selected.freeSteps === 1 ? '' : 's'}. Tap a green square to skate.` : skaterNote(state, selected)}
+              {selected.freeSteps > 0 && !isOffside(state, selected) ? `${selected.freeSteps} free step${selected.freeSteps === 1 ? '' : 's'}. Tap a green square to skate.` : skaterNote(state, selected)}
             </p>
           )}
         </>
@@ -209,6 +215,11 @@ export default function ActionPanel({ state, selected, onSelect, onAction }: Pro
                   onClick={() => onAction({ type: 'one-timer', targetId: skater.id })}
                 />
               ))}
+            {offside.length > 0 && (
+              <p className="flex items-center text-sm text-gray-600 dark:text-gray-400">
+                Can&apos;t pass to {offside.join(' or ')}: offside.
+              </p>
+            )}
           </div>
         )}
       </div>

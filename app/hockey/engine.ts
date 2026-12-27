@@ -29,6 +29,7 @@ import {
   isAdjacent,
   isAgainstBoards,
   isInAttackingHalf,
+  isInAttackingZone,
   isInCrease,
   isInFrontOfGoalLine,
   isNetCell,
@@ -188,6 +189,7 @@ function lineUpForFaceoff(dot: Position): Skater[] {
       position: lineupPosition(team, profileId, position, dot),
       freeSteps: freeStepsFor(profileId),
       braced: false,
+      offside: false,
     })),
   );
 }
@@ -247,8 +249,35 @@ function goalieOf(state: GameState, team: Team): Skater {
   return goalie;
 }
 
+function isSameCell(a: Position, b: Position): boolean {
+  return a.col === b.col && a.row === b.row;
+}
+
 function isOpenIce(state: GameState, cell: Position): boolean {
   return isPlayableCell(cell.col, cell.row) && !isNetCell(cell) && !skaterAt(state, cell);
+}
+
+// --- Offside -----------------------------------------------------------------------------
+// The puck has to cross the blue line before the attackers do. Anyone who got there first can't
+// take a pass or pick up a loose puck until they have skated back out, even if the puck has
+// caught up with them in the meantime. That is what stops a winger waiting by the net all game.
+// They can still throw a check, because chasing the puck out of the zone is good defense.
+export function isOffside(state: GameState, skater: Skater): boolean {
+  if (skater.id === state.puck.carrierId || !isInAttackingZone(skater.position, skater.team)) {
+    return false;
+  }
+  return skater.offside || !isInAttackingZone(state.puck.position, skater.team);
+}
+
+// Would this step put them offside? For warning players before they take it.
+export function stepGoesOffside(state: GameState, skater: Skater, to: Position): boolean {
+  return !isOffside(state, skater) && isOffside(state, { ...skater, position: to });
+}
+
+// Remembers who is offside. Runs after every action, because a step, a pass or a steal can all
+// move the puck over a blue line and change the answer for either team.
+function markOffside(state: GameState): GameState {
+  return { ...state, skaters: state.skaters.map((skater) => ({ ...skater, offside: isOffside(state, skater) })) };
 }
 
 // --- Skating -----------------------------------------------------------------------------
@@ -275,7 +304,9 @@ function canStep(state: GameState, skater: Skater, direction: Direction): boolea
   }
   const creaseRuleOk =
     skater.profileId === 'goalie' ? isInCrease(to, skater.team) : !isInCrease(to, 'home') && !isInCrease(to, 'away');
-  return creaseRuleOk && stepCost(skater, to) <= state.points;
+  const touchesPuck = state.puck.carrierId === null && isSameCell(state.puck.position, to);
+  const offsideRuleOk = !touchesPuck || !isOffside(state, { ...skater, position: to });
+  return creaseRuleOk && offsideRuleOk && stepCost(skater, to) <= state.points;
 }
 
 // Every direction this skater could move right now. The UI highlights exactly these.
@@ -291,7 +322,7 @@ function applyStep(state: GameState, skaterId: string, direction: Direction): Ga
   }
   const to = stepTarget(skater, direction);
   const isCarrier = state.puck.carrierId === skater.id;
-  const scoops = state.puck.carrierId === null && state.puck.position.col === to.col && state.puck.position.row === to.row;
+  const scoops = state.puck.carrierId === null && isSameCell(state.puck.position, to);
   return {
     ...state,
     points: state.points - stepCost(skater, to),
@@ -373,7 +404,7 @@ function pressureOn(state: GameState, skater: Skater, alreadyCounted: Skater[]):
 export function passContest(state: GameState, targetId: string): Contest | null {
   const passer = carrierOf(state);
   const target = skaterById(state, targetId);
-  if (!canPass(state) || !passer || !target || passer.team !== state.turn || target.team !== passer.team || target.id === passer.id) {
+  if (!canPass(state) || !passer || !target || passer.team !== state.turn || target.team !== passer.team || target.id === passer.id || isOffside(state, target)) {
     return null;
   }
   const inLane = interceptors(state, passer, target);
@@ -772,6 +803,12 @@ function rollForPoints(state: GameState): GameState {
 
 // The single entry point HockeyClient.tsx sends every action through.
 export function reduceGameState(state: GameState, action: GameAction): GameState {
+  const next = applyAction(state, action);
+  // An illegal action has to hand back the very same object, so leave that one alone.
+  return next === state ? state : markOffside(next);
+}
+
+function applyAction(state: GameState, action: GameAction): GameState {
   switch (action.type) {
     case 'drop-puck':
       return dropPuck(state);

@@ -8,6 +8,8 @@ import {
   GOALS_TO_WIN,
   KNOCKED_LOOSE_CELLS,
   canBrace,
+  isOffside,
+  stepGoesOffside,
   carrierOf,
   checkContest,
   createInitialState,
@@ -25,7 +27,7 @@ import {
 } from './engine';
 import { contestChance } from './dice';
 import { distanceInCells, isInCrease, isNetCell, isPlayableCell } from './rink';
-import { Contest, GameAction, GameState, Position, Team } from './types';
+import { Contest, Direction, GameAction, GameState, Position, Team } from './types';
 
 // --- Helpers: build an exact board position instead of hunting for a lucky seed -------
 type Setup = {
@@ -45,7 +47,7 @@ function board({ turn = 'home', points = 10, actionUsed = false, carrier = null,
   const base = createInitialState(seed);
   const skaters = base.skaters.map((skater) => ({ ...skater, position: at[skater.id] ?? skater.position }));
   const carrying = skaters.find((skater) => skater.id === carrier);
-  return {
+  const state: GameState = {
     ...base,
     phase: 'skate',
     turn,
@@ -55,6 +57,7 @@ function board({ turn = 'home', points = 10, actionUsed = false, carrier = null,
     skaters,
     puck: { carrierId: carrier, position: carrying?.position ?? puckAt ?? { col: 20, row: 8 }, turnsHeld, justWon },
   };
+  return { ...state, skaters: skaters.map((skater) => ({ ...skater, offside: isOffside(state, skater) })) };
 }
 
 const find = (state: GameState, id: string) => state.skaters.find((skater) => skater.id === id)!;
@@ -81,6 +84,7 @@ function expectSaneBoard(state: GameState) {
   expect(isNetCell(state.puck.position)).toBe(false);
   const carrier = carrierOf(state);
   if (carrier) expect(state.puck.position).toEqual(carrier.position);
+  if (carrier) expect(isOffside(state, carrier)).toBe(false);
   expect(state.points).toBeGreaterThanOrEqual(0);
 }
 
@@ -390,11 +394,81 @@ describe('passing', () => {
   });
 });
 
+describe('offside', () => {
+  // Home attacks right, so its attacking zone starts at column 26.
+  const parked = { 'home-lw': { col: 34, row: 8 } };
+  const step = (state: GameState, skaterId: string, direction: Direction) => reduceGameState(state, { type: 'step', skaterId, direction });
+
+  it('stops you passing to someone waiting at the net', () => {
+    const state = board({ carrier: 'home-c', at: { 'home-c': { col: 24, row: 8 }, ...parked } });
+    expect(isOffside(state, find(state, 'home-lw'))).toBe(true);
+    expect(passContest(state, 'home-lw')).toBeNull();
+    expect(oneTimerContests(state, 'home-lw')).toBeNull();
+    expect(reduceGameState(state, { type: 'pass', targetId: 'home-lw' })).toBe(state);
+  });
+
+  it('is not cured by the puck catching up, only by skating back to the blue line', () => {
+    let state = board({ carrier: 'home-c', points: 20, at: { 'home-c': { col: 25, row: 8 }, 'home-lw': { col: 27, row: 3 } } });
+    state = step(state, 'home-c', 'E');
+    expect(find(state, 'home-c').offside).toBe(false);
+    expect(passContest(state, 'home-lw')).toBeNull();
+
+    state = step(state, 'home-lw', 'W');
+    expect(find(state, 'home-lw').offside).toBe(true);
+    state = step(state, 'home-lw', 'W');
+    expect(find(state, 'home-lw').offside).toBe(false);
+    state = step(state, 'home-lw', 'E');
+    expect(find(state, 'home-lw').offside).toBe(false);
+    expect(passContest(state, 'home-lw')).not.toBeNull();
+  });
+
+  it('never applies to the carrier, or to anyone who follows the puck in', () => {
+    let state = board({ carrier: 'home-c', points: 20, at: { 'home-c': { col: 25, row: 8 }, 'home-rw': { col: 25, row: 10 } } });
+    const early = find(state, 'home-rw');
+    expect(stepGoesOffside(state, early, { col: 26, row: 10 })).toBe(true);
+    expect(stepGoesOffside(state, find(state, 'home-c'), { col: 26, row: 8 })).toBe(false);
+    state = step(state, 'home-c', 'E');
+    expect(stepGoesOffside(state, early, { col: 26, row: 10 })).toBe(false);
+    state = step(state, 'home-rw', 'E');
+    expect(state.skaters.filter(({ offside }) => offside)).toEqual([]);
+  });
+
+  it('catches attackers left behind when the puck comes out', () => {
+    const state = board({ turn: 'away', carrier: 'away-c', at: { 'away-c': { col: 26, row: 8 }, ...parked } });
+    expect(isOffside(state, find(state, 'home-lw'))).toBe(false);
+    const cleared = step(state, 'away-c', 'W');
+    expect(find(cleared, 'home-lw').offside).toBe(true);
+  });
+
+  it('means no picking up a loose puck, but checking is still allowed', () => {
+    const base = board({ puckAt: { col: 33, row: 8 }, at: parked });
+    const offside = { ...base, skaters: base.skaters.map((skater) => (skater.id === 'home-lw' ? { ...skater, offside: true } : skater)) };
+    expect(legalSteps(base, 'home-lw')).toContain('W');
+    expect(legalSteps(offside, 'home-lw')).not.toContain('W');
+
+    const beside = { ...offside, puck: { ...offside.puck, carrierId: 'away-ld' }, skaters: offside.skaters.map((skater) => (skater.id === 'away-ld' ? { ...skater, position: { col: 33, row: 8 } } : skater)) };
+    expect(checkContest(beside, 'home-lw')).not.toBeNull();
+  });
+
+  it('works the same for the other team, attacking left', () => {
+    const state = board({ turn: 'away', carrier: 'away-c', at: { 'away-c': { col: 16, row: 8 }, 'away-lw': { col: 6, row: 8 }, 'away-rw': { col: 15, row: 4 } } });
+    expect(passContest(state, 'away-lw')).toBeNull();
+    expect(passContest(state, 'away-rw')).not.toBeNull();
+  });
+
+  it('is forgotten at a faceoff', () => {
+    const state = board({ carrier: 'home-c', turnsHeld: FREEZE_AFTER_TURNS, at: parked });
+    const whistle = reduceGameState(state, { type: 'end-turn' });
+    expect(whistle.phase).toBe('faceoff');
+    expect(whistle.skaters.some((skater) => skater.offside || isOffside(whistle, skater))).toBe(false);
+  });
+});
+
 describe('passing plays', () => {
   const breakout: Setup = {
     carrier: 'home-ld',
     points: 12,
-    at: { 'home-ld': { col: 8, row: 5 }, 'home-c': { col: 17, row: 5 }, 'home-lw': { col: 26, row: 4 }, 'away-c': { col: 20, row: 11 } },
+    at: { 'home-ld': { col: 8, row: 5 }, 'home-c': { col: 17, row: 5 }, 'home-lw': { col: 25, row: 4 }, 'away-c': { col: 20, row: 11 } },
   };
   const toCenter: GameAction = { type: 'pass', targetId: 'home-c' };
   const connected = (state: GameState) => state.lastContest!.success;
@@ -421,13 +495,16 @@ describe('passing plays', () => {
     expect(until(moved, { type: 'pass', targetId: 'home-ld' }, connected).puck.carrierId).toBe('home-ld');
   });
 
+  // The same three players once they are all in the zone.
+  const inZone: Setup = { ...breakout, at: { ...breakout.at, 'home-ld': { col: 27, row: 5 }, 'home-c': { col: 30, row: 11 }, 'home-lw': { col: 33, row: 7 } } };
+  const finish: GameAction = { type: 'one-timer', targetId: 'home-lw' };
+
   it('can finish with a one-timer, but not an ordinary shot or a brace', () => {
-    const second = until(afterOne(), { type: 'pass', targetId: 'home-lw' }, connected);
-    expect(shotContest(second)).toBeNull();
-    expect(canBrace(second)).toBe(false);
-    const inFront = { ...second, skaters: second.skaters.map((skater) => (skater.id === 'home-c' ? { ...skater, position: { col: 33, row: 9 } } : skater)) };
-    expect(oneTimerContests(inFront, 'home-c')).not.toBeNull();
-    const goal = until(inFront, { type: 'one-timer', targetId: 'home-c' }, (next) => next.score.home === 1);
+    const state = untilOutcome(inZone, toCenter, connected);
+    expect(shotContest(state)).toBeNull();
+    expect(canBrace(state)).toBe(false);
+    expect(oneTimerContests(state, 'home-lw')).not.toBeNull();
+    const goal = until(state, finish, (next) => next.score.home === 1);
     expect(goal).toMatchObject({ phase: 'faceoff', passingOpen: false });
   });
 
@@ -440,8 +517,7 @@ describe('passing plays', () => {
 
   it('end when the points run out, when a one-timer is stopped, and when the turn is over', () => {
     expect(passContest({ ...afterOne(), points: 0 }, 'home-lw')).toBeNull();
-    const close = { ...afterOne(), skaters: afterOne().skaters.map((skater) => (skater.id === 'home-lw' ? { ...skater, position: { col: 33, row: 6 } } : skater)) };
-    const saved = until(close, { type: 'one-timer', targetId: 'home-lw' }, (next) => next.lastContest!.kind === 'shot' && !next.lastContest!.success);
+    const saved = until(untilOutcome(inZone, toCenter, connected), finish, (next) => next.lastContest!.kind === 'shot' && !next.lastContest!.success);
     expect(saved.passingOpen).toBe(false);
     expect(reduceGameState(afterOne(), { type: 'end-turn' }).passingOpen).toBe(false);
   });
@@ -642,17 +718,17 @@ describe('position', () => {
 
   describe('of a passer and receiver', () => {
     const pass = (at: Record<string, Position>) =>
-      passContest(board({ carrier: 'home-c', at: { ...parked, 'home-c': { col: 22, row: 8 }, 'home-lw': { col: 28, row: 8 }, ...at } }), 'home-lw');
+      passContest(board({ carrier: 'home-c', at: { ...parked, 'home-c': { col: 16, row: 8 }, 'home-lw': { col: 22, row: 8 }, ...at } }), 'home-lw');
 
     it('hurts when the passer is pressured or the receiver is covered', () => {
       expect(modifier(pass({}), 'Pressure')).toBe(0);
       expect(modifier(pass({}), 'Receiver covered')).toBe(0);
-      expect(modifier(pass({ 'away-c': { col: 21, row: 7 } }), 'Pressure')).toBeGreaterThan(0);
-      expect(modifier(pass({ 'away-c': { col: 29, row: 7 } }), 'Receiver covered')).toBeGreaterThan(0);
+      expect(modifier(pass({ 'away-c': { col: 15, row: 7 } }), 'Pressure')).toBeGreaterThan(0);
+      expect(modifier(pass({ 'away-c': { col: 23, row: 7 } }), 'Receiver covered')).toBeGreaterThan(0);
     });
 
     it('counts a defender in the passing lane only once', () => {
-      const inLane = pass({ 'away-c': { col: 23, row: 8 } });
+      const inLane = pass({ 'away-c': { col: 17, row: 8 } });
       expect(modifier(inLane, 'Players in lane')).toBeGreaterThan(0);
       expect(modifier(inLane, 'Pressure')).toBe(0);
     });

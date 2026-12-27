@@ -144,6 +144,12 @@ export function isInAttackingHalf({ col }: Position, team: Team): boolean {
   return team === 'home' ? col > CENTER_COL : col < CENTER_COL;
 }
 
+// Past the blue line at the end this team is shooting at. A player on the line is still out.
+export function isInAttackingZone(position: Position, team: Team): boolean {
+  const { x } = cellCenterFt(position);
+  return team === 'home' ? x > BLUE_LINE_X_FT[1] : x < BLUE_LINE_X_FT[0];
+}
+
 // --- Distances and angles --------------------------------------------------------------
 type PointFt = { x: number; y: number };
 

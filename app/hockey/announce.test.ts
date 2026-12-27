@@ -8,6 +8,11 @@ const find = (state: GameState, id: string) => state.skaters.find((skater) => sk
 describe('skaterDescription', () => {
   const state = createInitialState('words');
 
+  it('says when they are offside', () => {
+    const early: GameState = { ...state, skaters: state.skaters.map((skater) => (skater.id === 'home-lw' ? { ...skater, position: { col: 33, row: 7 } } : skater)) };
+    expect(skaterDescription(early, find(early, 'home-lw'))).toBe('Home LW, Wing, right end, column 34, row 8, offside');
+  });
+
   it('says who, where, and what they are up to', () => {
     expect(skaterDescription(state, find(state, 'home-g'))).toBe('Home G, Goalie, left end, column 3, row 9');
     const carrying: GameState = {
