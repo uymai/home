@@ -75,8 +75,8 @@ const SHOT_CELLS_PER_PENALTY = 1;
 // Any closer than this and distance no longer matters.
 const SHOT_POINT_BLANK_CELLS = 4;
 const SHOT_BLOCK_PENALTY = 3;
-// On top of distance, for a shot from outside the attacking zone. Without it the best plan is to
-// stand a winger on the blue line and never bother carrying the puck in.
+// On top of distance, for a shot from outside the attacking zone, so that carrying the puck in
+// is worth the trouble. (One-timers can't be taken from out there at all.)
 const LONG_SHOT_PENALTY = 2;
 // Goalie position slides between these: net wide open, to net completely covered.
 const GOALIE_OPEN_NET = -4;
@@ -536,7 +536,9 @@ export type OneTimerContests = { pass: Contest; shot: Contest };
 export function oneTimerContests(state: GameState, targetId: string): OneTimerContests | null {
   const pass = passContest(state, targetId);
   const target = skaterById(state, targetId);
-  if (!pass || !target) {
+  // Only from scoring position. That also keeps the passer honest: with the puck still outside,
+  // anyone in the zone is offside, so there are no long bombs from your own goalie.
+  if (!pass || !target || !isInAttackingZone(target.position, target.team)) {
     return null;
   }
   // The pass costs a point, so the shot gets slightly less from fresh legs. If that was the
@@ -658,8 +660,9 @@ function applyPass(state: GameState, targetId: string): GameState {
   return { ...knockLoose(rolled, target.position, 2), ...report('pass', `${nameOf(passer)}'s pass misses. Loose puck!`) };
 }
 
-function applyShot(state: GameState, isOneTimer = false): GameState {
-  const contest = shotContest(state, isOneTimer);
+// `passer` is whoever set it up, for a one-timer.
+function applyShot(state: GameState, passer: Skater | null = null): GameState {
+  const contest = shotContest(state, passer !== null);
   const shooter = carrierOf(state);
   if (!contest || !shooter) {
     return state;
@@ -670,7 +673,7 @@ function applyShot(state: GameState, isOneTimer = false): GameState {
   // One tap-in a turn: spending it here is what stops an endless scramble.
   const rolled = { ...action.rolled, reboundLive: false };
   if (result.success) {
-    const how = isOneTimer ? ' on the one-timer' : tapIn ? ' on the rebound' : '';
+    const how = passer ? ` on the one-timer, from ${nameOf(passer)}` : tapIn ? ' on the rebound' : '';
     const score = { ...state.score, [shooter.team]: state.score[shooter.team] + 1 };
     const won = score[shooter.team] >= GOALS_TO_WIN;
     return {
@@ -690,16 +693,16 @@ function applyShot(state: GameState, isOneTimer = false): GameState {
 }
 
 function applyOneTimer(state: GameState, targetId: string): GameState {
-  if (!oneTimerContests(state, targetId)) {
+  const passer = carrierOf(state);
+  if (!passer || !oneTimerContests(state, targetId)) {
     return state;
   }
   const passed = applyPass(state, targetId);
   if (!passed.lastContest?.success) {
     return passed;
   }
-  // The pass used up the turn's action; hand it back just long enough to take the shot. Offside
-  // has to be checked in between, in case the pass took the puck out of the zone.
-  const shot = applyShot({ ...markOffside(passed), actionUsed: false }, true);
+  // The pass used up the turn's action; hand it back just long enough to take the shot.
+  const shot = applyShot({ ...passed, actionUsed: false }, passer);
   return { ...shot, lastContest: shot.lastContest && { ...shot.lastContest, setup: passed.lastContest } };
 }
 

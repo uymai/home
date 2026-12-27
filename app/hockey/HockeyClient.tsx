@@ -27,7 +27,9 @@ import { DIRECTIONS, FEET_PER_CELL, RINK_LENGTH_FT, RINK_WIDTH_FT, cellCenterFt,
 import styles from './hockey.module.css';
 import { BUTTON, TEAM_TEXT, TEAM_TOKEN } from './teamStyles';
 import { ContestReport, Direction, GameAction, GameState, Position, Skater } from './types';
+import { oneTimerReplay } from './replay';
 import { useFocusRescue } from './useFocusRescue';
+import { useReplay } from './useReplay';
 
 const DIRECTION_NAMES: Record<Direction, string> = {
   N: 'up',
@@ -84,13 +86,19 @@ function directionTo(from: Position, to: Position): Direction {
 
 export default function HockeyClient() {
   // The third argument builds the first state once, on mount, with a random seed.
-  const [state, dispatch] = useReducer(reduceGameState, undefined, () => createInitialState());
+  const [game, dispatch] = useReducer(reduceGameState, undefined, () => createInitialState());
+  // While a one-timer is being replayed, everything shows the game as it was just before, or the
+  // scoreboard and the faceoff lineup would give the result away.
+  const { replay, puck: replayPuck, play: playReplay, skip: skipReplay } = useReplay();
+  const state = replay?.before ?? game;
   const [pickedId, setPickedId] = useState<string | null>(null);
   const [isWholeRink, setIsWholeRink] = useState(false);
   // The last contest the players have tapped past. Until it matches the latest one, the result
   // is on screen and the controls wait.
   const [seenContest, setSeenContest] = useState<ContestReport | null>(null);
-  const unseenContest = state.lastContest !== seenContest ? state.lastContest : null;
+  const unseenContest = !replay && state.lastContest !== seenContest ? state.lastContest : null;
+  // Nothing can be played until the replay and the dice are done.
+  const isWaiting = replay !== null || unseenContest !== null;
 
   // A pick only counts while it belongs to the team whose turn it is, so handing the
   // device over never leaves the other side's player selected.
@@ -109,13 +117,15 @@ export default function HockeyClient() {
     if (action.type !== 'undo') {
       setPickedId(null);
     }
+    if (action.type === 'one-timer') {
+      // The reducer is pure, so asking it early what will happen changes nothing.
+      playReplay(oneTimerReplay(game, reduceGameState(game, action), action.targetId));
+    }
     dispatch(action);
   };
 
   const controlsRef = useRef<HTMLElement>(null);
   const focusRescue = useFocusRescue(controlsRef);
-  // Everything behind a result is switched off, so Tab can't wander off to "New game".
-  const isBehindResult = unseenContest !== null;
 
   // --- Camera ---------------------------------------------------------------------------
   // The rink is larger than the box it is shown in. We keep the selected skater centered
@@ -140,10 +150,14 @@ export default function HockeyClient() {
 
   const closeUp = viewportSize ? Math.min(MAX_PX_PER_FOOT, Math.max(MIN_PX_PER_FOOT, viewportSize.height / RINK_WIDTH_FT)) : MAX_PX_PER_FOOT;
   const wholeRink = viewportSize ? Math.min(viewportSize.width / RINK_LENGTH_FT, viewportSize.height / RINK_WIDTH_FT) : closeUp;
-  const pxPerFoot = isWholeRink ? wholeRink : closeUp;
+  const frame = replay?.frame;
+  const replayFit = frame && viewportSize ? Math.min(viewportSize.width / (frame.right - frame.left), viewportSize.height / (frame.bottom - frame.top)) : closeUp;
+  const pxPerFoot = replay ? Math.min(closeUp, replayFit) : isWholeRink ? wholeRink : closeUp;
   const cellPx = FEET_PER_CELL * pxPerFoot;
 
-  const focus = cellCenterFt(isSkating ? selected.position : state.puck.position);
+  const focus = frame
+    ? { x: (frame.left + frame.right) / 2, y: (frame.top + frame.bottom) / 2 }
+    : cellCenterFt(isSkating ? selected.position : state.puck.position);
   const focusX = focus.x * pxPerFoot;
   const focusY = focus.y * pxPerFoot;
   useEffect(() => {
@@ -202,7 +216,7 @@ export default function HockeyClient() {
     dragRef.current = null;
   };
 
-  const canSkate = isSkating && !unseenContest;
+  const canSkate = isSkating && !isWaiting;
   const routes = canSkate ? skateRoutes(state, selected.id) : [];
   // The squares right next to the skater are real buttons, which is what makes skating work with
   // a keyboard or screen reader. Hundreds more would make the page impossible to tab through, so
@@ -221,7 +235,7 @@ export default function HockeyClient() {
       skateTo({ col, row });
     }
   };
-  const puckCenter = cellCenterFt(state.puck.position);
+  const puckCenter = replayPuck ?? cellCenterFt(state.puck.position);
   // A carried puck sits on the corner of its carrier's token instead of hiding under it.
   const puckOffset = carrier ? cellPx * 0.32 : 0;
 
@@ -236,13 +250,13 @@ export default function HockeyClient() {
     <div className="mx-auto max-w-4xl" {...focusRescue}>
       {/* Only heard, never seen. Quiet while a result is up, which announces itself. */}
       <p role="status" className="sr-only">
-        {unseenContest ? '' : announcement(state, selected)}
+        {isWaiting ? '' : announcement(state, selected)}
       </p>
 
       {/* The game itself fills exactly one screen: score on top, ice in the middle taking
           whatever is left, controls pinned below. `dvh` accounts for a phone's address bar. */}
       <div className={`flex h-dvh min-h-[34rem] flex-col gap-2 p-3 ${styles.screen}`}>
-        <header inert={isBehindResult} className={`flex flex-wrap items-center justify-between gap-x-3 ${styles.header}`}>
+        <header inert={isWaiting} className={`flex flex-wrap items-center justify-between gap-x-3 ${styles.header}`}>
           <div>
             <h1 className="text-sm font-semibold text-gray-600 dark:text-gray-400">
               <Link href="/">Checks and Creases</Link>
@@ -258,7 +272,7 @@ export default function HockeyClient() {
             type="button"
             aria-label={isWholeRink ? 'Zoom in' : 'Show the whole rink'}
             onClick={() => setIsWholeRink(!isWholeRink)}
-            className={`rounded-lg border border-gray-400 p-1 text-sm font-semibold dark:border-gray-600 ${unseenContest ? 'invisible' : ''}`}
+            className={`rounded-lg border border-gray-400 p-1 text-sm font-semibold dark:border-gray-600 ${isWaiting ? 'invisible' : ''}`}
           >
             {isWholeRink ? (
               <span className="flex h-10 w-24 items-center justify-center">Zoom in</span>
@@ -269,7 +283,7 @@ export default function HockeyClient() {
         </header>
 
         <div className={`flex min-h-0 flex-1 flex-col gap-2 ${styles.board}`}>
-          <div inert={isBehindResult} className={`min-h-0 flex-1 ${styles.ice}`}>
+          <div inert={isWaiting} className={`min-h-0 flex-1 ${styles.ice}`}>
             {/* `touch-action: none` hands touch drags to the handlers above instead of the
                 browser's own scrolling, so the two never fight over the scroll position. */}
             <div
@@ -314,7 +328,7 @@ export default function HockeyClient() {
                       type="button"
                       aria-label={skaterDescription(state, skater)}
                       aria-pressed={isSkating && skater.id === selected.id}
-                      disabled={!isSkating || unseenContest !== null || skater.team !== state.turn}
+                      disabled={!isSkating || isWaiting || skater.team !== state.turn}
                       onClick={() => setPickedId(skater.id)}
                       className={`absolute flex -translate-x-1/2 -translate-y-1/2 items-center justify-center font-bold text-white transition-all duration-300 motion-reduce:transition-none ${TEAM_TOKEN[skater.team]} ${
                         isSkating && skater.id === selected.id ? 'ring-4 ring-emerald-500' : 'ring-1 ring-black/40 dark:ring-white/70'
@@ -346,8 +360,9 @@ export default function HockeyClient() {
           </div>
 
           {/* A fixed height, so the ice doesn't jump around as the buttons change. */}
-          <section ref={controlsRef} tabIndex={-1} inert={isBehindResult} aria-label="Controls" className={`h-[clamp(18rem,46dvh,21rem)] shrink-0 outline-none ${styles.controls}`}>
-            {!unseenContest && isSkating && (
+          <section ref={controlsRef} tabIndex={-1} inert={isWaiting} aria-label="Controls" className={`h-[clamp(18rem,46dvh,21rem)] shrink-0 outline-none ${styles.controls}`}>
+            {replay && <p className="flex h-full items-center justify-center text-center text-xl font-bold">{replay.caption}</p>}
+            {!isWaiting && isSkating && (
               <ActionPanel
                 key={`${state.turn}-${state.actionUsed}-${carrier?.id}`}
                 state={state}
@@ -358,7 +373,7 @@ export default function HockeyClient() {
               />
             )}
 
-            {!unseenContest && !isSkating && (
+            {!isWaiting && !isSkating && (
               <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
                 {state.phase === 'faceoff' && (
                   <>
@@ -401,11 +416,14 @@ export default function HockeyClient() {
         </div>
       </div>
 
+      {/* Tap anywhere to skip to the dice. */}
+      {replay && <div aria-hidden onClick={skipReplay} className="fixed inset-0 z-40 cursor-pointer" />}
+
       {unseenContest && (
         <ResultOverlay key={state.log.length} report={unseenContest} goal={goal} onContinue={() => setSeenContest(unseenContest)} />
       )}
 
-      <div inert={isBehindResult} className="p-4 sm:p-8">
+      <div inert={isWaiting} className="p-4 sm:p-8">
         <section id="how-to-play" className="grid grid-cols-1 gap-8 sm:grid-cols-2">
           <div>
             <h2 className="mb-3 text-xl font-bold">How to play</h2>
@@ -424,7 +442,7 @@ export default function HockeyClient() {
                 too. They can still check, or pick off a pass. Dotted amber squares would put someone offside.
               </li>
               <li>
-                A one-timer is a pass that gets shot straight away, by a teammate past the red line. It can finish a passing play. The goalie is still set for the passer, so
+                A one-timer is a pass that gets shot straight away, by a teammate inside the attacking zone. It can finish a passing play. The goalie is still set for the passer, so
                 go cross-ice.
               </li>
               <li>The more points you have left when you act, the better your odds.</li>

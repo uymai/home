@@ -151,7 +151,7 @@ export function isInAttackingZone(position: Position, team: Team): boolean {
 }
 
 // --- Distances and angles --------------------------------------------------------------
-type PointFt = { x: number; y: number };
+export type PointFt = { x: number; y: number };
 
 export function cellCenterFt({ col, row }: Position): PointFt {
   return { x: (col + 0.5) * FEET_PER_CELL, y: (row + 0.5) * FEET_PER_CELL };

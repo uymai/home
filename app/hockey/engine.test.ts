@@ -558,16 +558,6 @@ describe('offside', () => {
     expect(find(backIn, 'home-lw').offside).toBe(false);
   });
 
-  it('catches them on a one-timer too, so they cannot tap in the rebound', () => {
-    const rebound = untilOutcome(
-      { carrier: 'home-c', points: 20, at: { 'home-c': { col: 32, row: 12 }, 'home-rw': { col: 35, row: 5 }, 'home-lw': { col: 25, row: 8 } } },
-      { type: 'one-timer', targetId: 'home-lw' },
-      (next) => next.reboundLive,
-    );
-    expect(find(rebound, 'home-rw').offside).toBe(true);
-    expect(find(rebound, 'home-c').offside).toBe(true);
-  });
-
   it('is cured for a checker who steals the puck, because now they have it', () => {
     const setup: Setup = { carrier: 'away-c', points: 20, at: { 'away-c': { col: 25, row: 8 }, 'home-lw': { col: 26, row: 8 } } };
     expect(find(board(setup), 'home-lw').offside).toBe(true);
@@ -937,6 +927,25 @@ describe('one-timers', () => {
     expect(oneTimerContests(board(setup), 'home-ld')).toBeNull();
     expect(oneTimerContests(board(setup), 'home-g')).toBeNull();
     expect(oneTimerContests(board(setup), 'away-c')).toBeNull();
+  });
+
+  it('needs the shooter in scoring position: inside the attacking zone', () => {
+    const from = (col: number) => oneTimerContests(board({ carrier: 'home-c', at: { 'home-c': { col: 28, row: 4 }, 'home-lw': { col, row: 8 } } }), 'home-lw');
+    expect(from(26)).not.toBeNull();
+    expect(from(25)).toBeNull();
+  });
+
+  it('is never on from outside the zone, so no long bombs from your goalie', () => {
+    const state = board({ carrier: 'home-g', points: 20, at: { 'home-lw': { col: 24, row: 8 }, 'home-rw': { col: 30, row: 8 } } });
+    expect(passContest(state, 'home-lw')).not.toBeNull();
+    for (const { id } of state.skaters) {
+      expect(oneTimerContests(state, id)).toBeNull();
+    }
+  });
+
+  it('credits the passer with the assist', () => {
+    const goal = untilOutcome(setup, oneTimer, (next) => next.score.home === 1);
+    expect(goal.lastContest!.headline).toBe('Home LW scores on the one-timer, from Home C!');
   });
 
   it('is judged on the goalie being set for the passer, not the shooter', () => {

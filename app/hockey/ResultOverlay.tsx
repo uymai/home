@@ -97,7 +97,8 @@ export default function ResultOverlay({ report, goal, onContinue }: Props) {
       {/* m-auto centers this, and still lets you scroll to the top if it doesn't fit. */}
       <div className="m-auto flex max-w-full flex-col items-center gap-3">
         <div role="status" className="relative">
-          {report.setup && <p className="text-lg">{report.setup.headline}</p>}
+          {/* The headline of a goal names the passer already. */}
+          {report.setup && !celebrate && <p className="text-lg">{report.setup.headline}</p>}
           {!revealed && <p className="text-2xl font-bold">{words.suspense}</p>}
           {celebrate && <p className={`text-[min(4.5rem,22vw)] leading-none font-black tracking-tight sm:text-9xl ${styles.pop}`}>GOAL!</p>}
           {revealed && <p className={`text-2xl font-bold ${celebrate ? '' : styles.pop}`}>{report.headline}</p>}
