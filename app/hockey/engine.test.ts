@@ -4,6 +4,7 @@ import {
   CLEAN_STEAL_MARGIN,
   FORWARD_FREE_STEPS,
   FREEZE_AFTER_TURNS,
+  JUST_WON_BONUS,
   GOALS_TO_WIN,
   KNOCKED_LOOSE_CELLS,
   canBrace,
@@ -34,12 +35,13 @@ type Setup = {
   carrier?: string | null;
   puckAt?: Position;
   turnsHeld?: number;
+  justWon?: boolean;
   at?: Record<string, Position>;
   seed?: string;
 };
 
 // Every skater not mentioned in `at` stays where the faceoff put them.
-function board({ turn = 'home', points = 10, actionUsed = false, carrier = null, puckAt, turnsHeld = 0, at = {}, seed = 'board' }: Setup): GameState {
+function board({ turn = 'home', points = 10, actionUsed = false, carrier = null, puckAt, turnsHeld = 0, justWon = false, at = {}, seed = 'board' }: Setup): GameState {
   const base = createInitialState(seed);
   const skaters = base.skaters.map((skater) => ({ ...skater, position: at[skater.id] ?? skater.position }));
   const carrying = skaters.find((skater) => skater.id === carrier);
@@ -51,7 +53,7 @@ function board({ turn = 'home', points = 10, actionUsed = false, carrier = null,
     roll: points,
     actionUsed,
     skaters,
-    puck: { carrierId: carrier, position: carrying?.position ?? puckAt ?? { col: 20, row: 8 }, turnsHeld },
+    puck: { carrierId: carrier, position: carrying?.position ?? puckAt ?? { col: 20, row: 8 }, turnsHeld, justWon },
   };
 }
 
@@ -289,6 +291,44 @@ describe('checking', () => {
   });
 });
 
+describe('just won the puck', () => {
+  const nextToEachOther = { 'home-c': { col: 19, row: 8 }, 'away-c': { col: 20, row: 8 } };
+  const steal: Setup = { carrier: 'away-c', at: nextToEachOther, points: 12 };
+  const check: GameAction = { type: 'check', skaterId: 'home-c' };
+
+  it('makes the carrier harder to check', () => {
+    const bonus = (justWon: boolean) => checkContest(board({ ...steal, justWon }), 'home-c')!.defend.modifiers.find(({ label }) => label === 'Just won it');
+    expect(bonus(true)?.value).toBe(JUST_WON_BONUS);
+    expect(bonus(false)).toBeUndefined();
+  });
+
+  it('comes from a steal, a loose puck or an interception', () => {
+    expect(untilOutcome(steal, check, (next) => next.puck.carrierId === 'home-c').puck.justWon).toBe(true);
+
+    const beside = board({ puckAt: { col: 21, row: 8 }, at: { 'home-c': { col: 20, row: 8 }, 'away-c': { col: 25, row: 8 } } });
+    expect(reduceGameState(beside, { type: 'step', skaterId: 'home-c', direction: 'E' }).puck).toMatchObject({ carrierId: 'home-c', justWon: true });
+
+    const lane: Setup = { carrier: 'home-c', at: { 'home-c': { col: 14, row: 8 }, 'home-lw': { col: 24, row: 8 }, 'away-c': { col: 19, row: 8 } } };
+    const picked = untilOutcome(lane, { type: 'pass', targetId: 'home-lw' }, (next) => next.puck.carrierId === 'away-c');
+    expect(picked.puck.justWon).toBe(true);
+  });
+
+  it('does not come from a pass between teammates or a faceoff', () => {
+    const passed = untilOutcome({ carrier: 'home-c', justWon: true }, { type: 'pass', targetId: 'home-lw' }, (next) => next.lastContest!.success);
+    expect(passed.puck).toMatchObject({ carrierId: 'home-lw', justWon: false });
+    expect(reduceGameState(createInitialState('draw'), { type: 'drop-puck' }).puck.justWon).toBe(false);
+  });
+
+  it('lasts through the other team\'s next turn, and no longer', () => {
+    const won = untilOutcome(steal, check, (next) => next.puck.carrierId === 'home-c');
+    const theirTurn = reduceGameState(won, { type: 'end-turn' });
+    expect(theirTurn.puck.justWon).toBe(true);
+    const ourTurn = reduceGameState(reduceGameState(theirTurn, { type: 'roll' }), { type: 'end-turn' });
+    expect(ourTurn.turn).toBe('home');
+    expect(ourTurn.puck.justWon).toBe(false);
+  });
+});
+
 describe('bracing', () => {
   it('lasts through the opponent turn and wears off when your next turn starts', () => {
     const ready = board({ carrier: 'home-c' });
@@ -319,6 +359,14 @@ describe('passing', () => {
     const covered = chance({ at: { 'home-lw': { col: 19, row: 4 }, 'away-lw': { col: 19, row: 6 } } });
     expect(far).toBeLessThan(near);
     expect(covered).toBeLessThan(near);
+  });
+
+  it('counts a defender only once, even when they are beside both players', () => {
+    const at = { 'home-c': { col: 20, row: 8 }, 'home-lw': { col: 22, row: 8 }, 'away-c': { col: 21, row: 7 } };
+    const { modifiers } = passContest(board({ carrier: 'home-c', at }), 'home-lw')!.defend;
+    const value = (label: string) => modifiers.find((modifier) => modifier.label === label)!.value;
+    expect(value('Pressure')).toBeGreaterThan(0);
+    expect(value('Receiver covered')).toBe(0);
   });
 
   it('arrives on a success', () => {
@@ -422,7 +470,7 @@ describe('rebounds', () => {
   const scoop = (state: GameState): GameState => ({
     ...state,
     skaters: state.skaters.map((skater) => (skater.id === 'home-lw' ? { ...skater, position: { col: 34, row: 6 } } : skater)),
-    puck: { carrierId: 'home-lw', position: { col: 34, row: 6 }, turnsHeld: 0 },
+    puck: { carrierId: 'home-lw', position: { col: 34, row: 6 }, turnsHeld: 0, justWon: true },
   });
   const rebound = () => scoop(untilOutcome(setup, { type: 'shoot' }, isRebound));
 
@@ -790,11 +838,13 @@ describe('whole games', () => {
         const skater = mine[pick(mine.length)];
         const steps = legalSteps(state, skater.id);
         const before = state;
-        const choice = pick(13);
+        const choice = pick(40);
         if (choice === 0) state = reduceGameState(state, { type: 'shoot' });
         else if (choice === 1) state = reduceGameState(state, { type: 'check', skaterId: skater.id });
         else if (choice === 2) state = reduceGameState(state, { type: 'pass', targetId: skater.id });
         else if (choice === 3) state = reduceGameState(state, { type: 'one-timer', targetId: skater.id });
+        else if (choice === 4) state = reduceGameState(state, { type: 'brace' });
+        else if (choice === 5) state = reduceGameState(state, { type: 'end-turn' });
         else if (steps.length > 0) state = reduceGameState(state, { type: 'step', skaterId: skater.id, direction: steps[pick(steps.length)] });
         if (state === before && state.points === 0) state = reduceGameState(state, { type: 'end-turn' });
       }

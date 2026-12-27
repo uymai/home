@@ -49,6 +49,8 @@ export type Puck = {
   // How many of their team's turns the carrier has started with the puck already theirs. So 0
   // for the rest of the turn they got it in, and back to 0 whenever it changes hands.
   turnsHeld: number;
+  // Taken off the other team or picked up loose since this team's last turn began.
+  justWon: boolean;
 };
 
 // --- Contests: any dice roll that decides a pass, shot or check -----------------------

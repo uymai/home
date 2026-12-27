@@ -7,5 +7,14 @@ export const metadata: Metadata = {
 };
 
 export default function HockeyPage() {
-  return <HockeyClient />;
+  return (
+    <>
+      <HockeyClient />
+      {/* Here rather than in HockeyClient because the page is built ahead of time. The browser
+          would work the year out again, and disagree with the page every January. */}
+      <footer className="pb-12 text-center text-sm text-gray-500 dark:text-gray-400">
+        <p>© {new Date().getFullYear()} uymai.net. All rights reserved.</p>
+      </footer>
+    </>
+  );
 }

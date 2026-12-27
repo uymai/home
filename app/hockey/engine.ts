@@ -104,6 +104,9 @@ const REBOUND_BONUS = 2;
 // less and the puck is only knocked loose, up to this many cells away.
 export const CLEAN_STEAL_MARGIN = 5;
 export const KNOCKED_LOOSE_CELLS = 4;
+// Whoever has just won the puck is this much harder to check until their team's next turn
+// starts. Without it, the same few players keep stealing the puck straight back.
+export const JUST_WON_BONUS = 5;
 // How close to the puck's path (in cells) you must be to get a stick on it.
 const LANE_WIDTH_CELLS = 0.8;
 // Beat the shot by this much and the goalie holds on instead of leaving a rebound.
@@ -293,7 +296,7 @@ function applyStep(state: GameState, skaterId: string, direction: Direction): Ga
     skaters: state.skaters.map((entry) =>
       entry.id === skater.id ? { ...entry, position: to, freeSteps: Math.max(0, entry.freeSteps - 1) } : entry,
     ),
-    puck: isCarrier ? { ...state.puck, position: to } : scoops ? { carrierId: skater.id, position: to, turnsHeld: 0 } : state.puck,
+    puck: isCarrier ? { ...state.puck, position: to } : scoops ? { carrierId: skater.id, position: to, turnsHeld: 0, justWon: true } : state.puck,
     log: scoops ? [...state.log, `${nameOf(skater)} picks up the loose puck.`] : state.log,
   };
 }
@@ -349,14 +352,14 @@ function interceptors(state: GameState, from: Skater, to: Skater): Skater[] {
 
 // Opponents right beside a player. Goalies don't count (they are busy), and neither does
 // anyone in `alreadyCounted`, so one defender is never charged for twice.
-function pressureOn(state: GameState, skater: Skater, alreadyCounted: Skater[]): number {
+function pressureOn(state: GameState, skater: Skater, alreadyCounted: Skater[]): Skater[] {
   return state.skaters.filter(
     (other) =>
       other.team !== skater.team &&
       other.profileId !== 'goalie' &&
       !alreadyCounted.includes(other) &&
       isAdjacent(other.position, skater.position),
-  ).length;
+  );
 }
 
 export function passContest(state: GameState, targetId: string): Contest | null {
@@ -366,6 +369,8 @@ export function passContest(state: GameState, targetId: string): Contest | null 
     return null;
   }
   const inLane = interceptors(state, passer, target);
+  const onPasser = pressureOn(state, passer, inLane);
+  const onTarget = pressureOn(state, target, [...inLane, ...onPasser]);
   return {
     attack: { dice: [20, profileOf(passer).dice.pass], modifiers: [freshLegs(state), coldHands(state)] },
     // Nobody rolls against a pass; it just has to beat a difficulty number.
@@ -375,8 +380,8 @@ export function passContest(state: GameState, targetId: string): Contest | null 
         { label: 'Base', value: PASS_BASE_TARGET },
         { label: 'Distance', value: Math.floor(distanceInCells(passer.position, target.position) / PASS_CELLS_PER_PENALTY) },
         { label: 'Players in lane', value: inLane.length * PASS_LANE_PENALTY },
-        { label: 'Pressure', value: pressureOn(state, passer, inLane) * PRESSURE_PENALTY },
-        { label: 'Receiver covered', value: pressureOn(state, target, inLane) * PRESSURE_PENALTY },
+        { label: 'Pressure', value: onPasser.length * PRESSURE_PENALTY },
+        { label: 'Receiver covered', value: onTarget.length * PRESSURE_PENALTY },
       ],
     },
   };
@@ -425,7 +430,7 @@ export function shotContest(state: GameState, isOneTimer = false): Contest | nul
         // first, then very quickly as you approach the goal line.
         { label: 'Sharp angle', value: Math.round((1 - Math.cos(shotAngle(shooter.position, shooter.team))) * SHARP_ANGLE_PENALTY) },
         { label: 'Bodies in lane', value: blockers.length * SHOT_BLOCK_PENALTY },
-        { label: 'Pressure', value: pressureOn(state, shooter, blockers) * PRESSURE_PENALTY },
+        { label: 'Pressure', value: pressureOn(state, shooter, blockers).length * PRESSURE_PENALTY },
       ],
     },
   };
@@ -490,6 +495,7 @@ export function checkContest(state: GameState, skaterId: string): Contest | null
       modifiers: [
         { label: 'Puck control', value: PUCK_CONTROL_BONUS },
         coldHands(state),
+        ...(state.puck.justWon ? [{ label: 'Just won it', value: JUST_WON_BONUS }] : []),
         ...(carrier.braced ? [{ label: 'Protecting', value: BRACE_BONUS }] : []),
       ],
     },
@@ -511,8 +517,9 @@ function rollAction(state: GameState, contest: Contest) {
   return { result, rolled, report };
 }
 
-function givePuckTo(skater: Skater) {
-  return { carrierId: skater.id, position: skater.position, turnsHeld: 0 };
+// `justWon` is for taking it from the other team, not for getting it from a teammate.
+function givePuckTo(skater: Skater, justWon = false): Puck {
+  return { carrierId: skater.id, position: skater.position, turnsHeld: 0, justWon };
 }
 
 // Drops the puck on a random empty cell close to `near`, widening the search in the
@@ -553,7 +560,7 @@ function applyPass(state: GameState, targetId: string): GameState {
   }
   const [thief] = interceptors(state, passer, target);
   if (thief) {
-    return { ...rolled, puck: givePuckTo(thief), ...report('pass', `${nameOf(thief)} picks off the pass!`) };
+    return { ...rolled, puck: givePuckTo(thief, true), ...report('pass', `${nameOf(thief)} picks off the pass!`) };
   }
   return { ...knockLoose(rolled, target.position, 2), ...report('pass', `${nameOf(passer)}'s pass misses. Loose puck!`) };
 }
@@ -614,7 +621,7 @@ function applyCheck(state: GameState, skaterId: string): GameState {
     return { ...rolled, ...report('check', `${nameOf(carrier)} shrugs off the check from ${nameOf(checker)}.`) };
   }
   if (result.attackRolls[0].value === 20 || result.attackTotal - result.defendTotal >= CLEAN_STEAL_MARGIN) {
-    return { ...rolled, puck: givePuckTo(checker), ...report('check', `${nameOf(checker)} takes the puck off ${nameOf(carrier)}!`) };
+    return { ...rolled, puck: givePuckTo(checker, true), ...report('check', `${nameOf(checker)} takes the puck off ${nameOf(carrier)}!`) };
   }
   // It is still the checker's turn, so having movement left decides who gets to it first.
   return {
@@ -639,7 +646,7 @@ function applyBrace(state: GameState): GameState {
 
 // --- Turn flow -----------------------------------------------------------------------------
 function loosePuckAt(position: Position): Puck {
-  return { carrierId: null, position, turnsHeld: 0 };
+  return { carrierId: null, position, turnsHeld: 0, justWon: false };
 }
 
 // Everything that resets when play stops and both teams line up again.
@@ -679,7 +686,7 @@ function startTurn(state: GameState, turn: Team): GameState {
     ...state,
     phase: 'roll',
     turn,
-    puck: carrierOf(state)?.team === turn ? { ...state.puck, turnsHeld: state.puck.turnsHeld + 1 } : state.puck,
+    puck: carrierOf(state)?.team === turn ? { ...state.puck, turnsHeld: state.puck.turnsHeld + 1, justWon: false } : state.puck,
     roll: null,
     points: 0,
     actionUsed: false,

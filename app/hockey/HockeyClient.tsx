@@ -5,26 +5,29 @@ import type { PointerEvent as ReactPointerEvent } from 'react';
 import Link from 'next/link';
 import ActionPanel from './ActionPanel';
 import MiniMap from './MiniMap';
+import NewGameButton from './NewGameButton';
 import ResultOverlay from './ResultOverlay';
 import RinkSurface from './RinkSurface';
+import { announcement, skaterDescription } from './announce';
 import {
   FREEZE_AFTER_TURNS,
   GOALS_TO_WIN,
+  JUST_WON_BONUS,
   PROFILES,
   TEAM_NAMES,
   carrierOf,
   createInitialState,
   legalSteps,
   movementDie,
-  nameOf,
-  profileOf,
   reduceGameState,
   stepCost,
   stepTarget,
 } from './engine';
 import { FEET_PER_CELL, RINK_LENGTH_FT, RINK_WIDTH_FT, cellCenterFt, distanceInCells } from './rink';
+import styles from './hockey.module.css';
 import { BUTTON, TEAM_TEXT, TEAM_TOKEN } from './teamStyles';
 import { ContestReport, Direction, GameAction, GameState, Skater } from './types';
+import { useFocusRescue } from './useFocusRescue';
 
 const DIRECTION_NAMES: Record<Direction, string> = {
   N: 'up',
@@ -99,6 +102,11 @@ export default function HockeyClient() {
     dispatch(action);
   };
 
+  const controlsRef = useRef<HTMLElement>(null);
+  const focusRescue = useFocusRescue(controlsRef);
+  // Everything behind a result is switched off, so Tab can't wander off to "New game".
+  const isBehindResult = unseenContest !== null;
+
   // --- Camera ---------------------------------------------------------------------------
   // The rink is larger than the box it is shown in. We keep the selected skater centered
   // (or the puck, between turns), and let people drag the ice to look around.
@@ -136,8 +144,8 @@ export default function HockeyClient() {
     viewport.scrollTo({
       left: focusX - viewportSize.width / 2,
       top: focusY - viewportSize.height / 2,
-      // Jump on page load, glide after that.
-      behavior: hasCenteredRef.current ? 'smooth' : 'auto',
+      // Jump on page load, glide after that, unless this person has asked for less motion.
+      behavior: hasCenteredRef.current && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto',
     });
     hasCenteredRef.current = true;
   }, [focusX, focusY, viewportSize]);
@@ -157,6 +165,11 @@ export default function HockeyClient() {
   const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) {
+      return;
+    }
+    // The button was let go outside the box, before we had captured the pointer.
+    if (event.buttons === 0) {
+      dragRef.current = null;
       return;
     }
     const movedX = event.clientX - drag.startX;
@@ -192,19 +205,24 @@ export default function HockeyClient() {
       : null;
 
   return (
-    <div className="mx-auto max-w-4xl">
+    <div className="mx-auto max-w-4xl" {...focusRescue}>
+      {/* Only heard, never seen. Quiet while a result is up, which announces itself. */}
+      <p role="status" className="sr-only">
+        {unseenContest ? '' : announcement(state, selected)}
+      </p>
+
       {/* The game itself fills exactly one screen: score on top, ice in the middle taking
           whatever is left, controls pinned below. `dvh` accounts for a phone's address bar. */}
-      <div className="flex h-dvh min-h-[34rem] flex-col gap-2 p-3">
-        <header className="flex items-center justify-between gap-3">
+      <div className={`flex h-dvh min-h-[34rem] flex-col gap-2 p-3 ${styles.screen}`}>
+        <header inert={isBehindResult} className={`flex flex-wrap items-center justify-between gap-x-3 ${styles.header}`}>
           <div>
             <h1 className="text-sm font-semibold text-gray-600 dark:text-gray-400">
               <Link href="/">Checks and Creases</Link>
             </h1>
-            <p className="text-xl leading-tight whitespace-nowrap sm:text-2xl font-bold tabular-nums">
-              <span className={TEAM_TEXT.home}>Home {state.score.home}</span>
+            <p className="text-xl leading-tight font-bold tabular-nums sm:text-2xl">
+              <span className={`whitespace-nowrap ${TEAM_TEXT.home}`}>Home {state.score.home}</span>
               <span className="mx-2 text-gray-500">–</span>
-              <span className={TEAM_TEXT.away}>{state.score.away} Away</span>
+              <span className={`whitespace-nowrap ${TEAM_TEXT.away}`}>{state.score.away} Away</span>
             </p>
           </div>
           {/* Hidden while a result is waiting, because the map would give it away. */}
@@ -222,9 +240,8 @@ export default function HockeyClient() {
           </button>
         </header>
 
-        {/* The ice and the controls share a box so a result can cover both. */}
-        <div className="relative flex min-h-0 flex-1 flex-col gap-2">
-          <div className="min-h-0 flex-1">
+        <div className={`flex min-h-0 flex-1 flex-col gap-2 ${styles.board}`}>
+          <div inert={isBehindResult} className={`min-h-0 flex-1 ${styles.ice}`}>
             {/* `touch-action: none` hands touch drags to the handlers above instead of the
                 browser's own scrolling, so the two never fight over the scroll position. */}
             <div
@@ -264,13 +281,13 @@ export default function HockeyClient() {
                     <button
                       key={skater.id}
                       type="button"
-                      aria-label={`${nameOf(skater)}, ${profileOf(skater).role}${skater.id === carrier?.id ? ', has the puck' : ''}`}
+                      aria-label={skaterDescription(state, skater)}
                       aria-pressed={isSkating && skater.id === selected.id}
                       disabled={!isSkating || unseenContest !== null || skater.team !== state.turn}
                       onClick={() => setPickedId(skater.id)}
-                      className={`absolute flex -translate-x-1/2 -translate-y-1/2 items-center justify-center font-bold text-white transition-all duration-300 ${TEAM_TOKEN[skater.team]} ${
-                        isSkating && skater.id === selected.id ? 'ring-4 ring-emerald-500' : 'ring-1 ring-black/40'
-                      } ${skater.braced ? 'outline-2 outline-offset-4 outline-dashed outline-slate-700 dark:outline-slate-200' : ''}`}
+                      className={`absolute flex -translate-x-1/2 -translate-y-1/2 items-center justify-center font-bold text-white transition-all duration-300 motion-reduce:transition-none ${TEAM_TOKEN[skater.team]} ${
+                        isSkating && skater.id === selected.id ? 'ring-4 ring-emerald-500' : 'ring-1 ring-black/40 dark:ring-white/70'
+                      } ${skater.braced ? 'outline-2 outline-offset-4 outline-dashed outline-slate-700 focus-visible:outline-4 focus-visible:outline-solid dark:outline-slate-200' : ''}`}
                       style={{ left: center.x * pxPerFoot, top: center.y * pxPerFoot, width: size, height: size, fontSize: size * 0.42 }}
                     >
                       {skater.label}
@@ -282,7 +299,7 @@ export default function HockeyClient() {
                 <div
                   aria-hidden
                   data-puck
-                  className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-white transition-all duration-300 ${PUCK_COLORS[state.puck.turnsHeld]}`}
+                  className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-white transition-all duration-300 motion-reduce:transition-none ${PUCK_COLORS[state.puck.turnsHeld]}`}
                   style={{
                     left: puckCenter.x * pxPerFoot + puckOffset,
                     top: puckCenter.y * pxPerFoot + puckOffset,
@@ -295,7 +312,7 @@ export default function HockeyClient() {
           </div>
 
           {/* A fixed height, so the ice doesn't jump around as the buttons change. */}
-          <section aria-label="Controls" className="h-72 shrink-0">
+          <section ref={controlsRef} tabIndex={-1} inert={isBehindResult} aria-label="Controls" className={`h-72 shrink-0 outline-none ${styles.controls}`}>
             {!unseenContest && isSkating && (
               <ActionPanel
                 key={`${state.turn}-${state.actionUsed}`}
@@ -345,14 +362,14 @@ export default function HockeyClient() {
               </div>
             )}
           </section>
-
-          {unseenContest && (
-            <ResultOverlay key={state.log.length} report={unseenContest} goal={goal} onContinue={() => setSeenContest(unseenContest)} />
-          )}
         </div>
       </div>
 
-      <div className="p-4 sm:p-8">
+      {unseenContest && (
+        <ResultOverlay key={state.log.length} report={unseenContest} goal={goal} onContinue={() => setSeenContest(unseenContest)} />
+      )}
+
+      <div inert={isBehindResult} className="p-4 sm:p-8">
         <section id="how-to-play" className="grid grid-cols-1 gap-8 sm:grid-cols-2">
           <div>
             <h2 className="mb-3 text-xl font-bold">How to play</h2>
@@ -374,6 +391,7 @@ export default function HockeyClient() {
                 whistle, faceoff in that zone. A goalie gets just one. Passing warms it up again.
               </li>
               <li>A big check win steals the puck. A narrow one knocks it loose, so keep some movement to chase it.</li>
+              <li>Win the puck and you are +{JUST_WON_BONUS} against checks until your next turn, so it&apos;s hard to steal straight back.</li>
               <li>Get to your own rebound in the same turn and you can tap it in: the only second shot in the game.</li>
               <li>Skate over a loose puck to pick it up. Drag the ice to look around, or tap the small map to see all of it.</li>
             </ul>
@@ -408,14 +426,14 @@ export default function HockeyClient() {
         </section>
 
         <div className="mt-10 text-center">
-          <button type="button" onClick={() => act({ type: 'new-game' })} className={`${BUTTON} bg-gray-600`}>
-            New game
-          </button>
+          <NewGameButton
+            isInProgress={state.phase !== 'game-over' && state.log.length > 1}
+            onNewGame={() => {
+              act({ type: 'new-game' });
+              window.scrollTo({ top: 0 });
+            }}
+          />
         </div>
-
-        <footer className="mt-16 pb-8 text-center text-sm text-gray-500 dark:text-gray-400">
-          <p>© {new Date().getFullYear()} uymai.net. All rights reserved.</p>
-        </footer>
       </div>
     </div>
   );

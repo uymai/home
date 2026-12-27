@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { contestChance } from './dice';
 import {
   BRACE_BONUS,
@@ -19,6 +19,7 @@ import {
 import { isInFrontOfGoalLine, openNetFraction } from './rink';
 import { BUTTON, TEAM_TEXT } from './teamStyles';
 import { Contest, GameAction, GameState, Skater } from './types';
+import { useFocusRescue } from './useFocusRescue';
 
 const POSITION_NAMES: Record<string, string> = {
   C: 'Center',
@@ -77,6 +78,9 @@ export default function ActionPanel({ state, selected, onSelect, onAction }: Pro
   // Passes and one-timers each need a target, so they open a second list instead of filling
   // the panel with a button per teammate.
   const [menu, setMenu] = useState<'main' | 'pass' | 'one-timer'>('main');
+  // Opening or closing a list replaces the button that was just pressed.
+  const panelRef = useRef<HTMLDivElement>(null);
+  const focusRescue = useFocusRescue(panelRef);
 
   const carrier = carrierOf(state);
   const teammates = state.skaters.filter((skater) => skater.team === state.turn);
@@ -102,7 +106,8 @@ export default function ActionPanel({ state, selected, onSelect, onAction }: Pro
 
   let hint: string | null = null;
   if (!shot && passes.length === 0 && checks.length === 0) {
-    if (state.reboundLive && !carrier) hint = 'Rebound! Get to it for a tap-in.';
+    // A tap-in costs a point, so don't promise one to a team that has none left.
+    if (state.reboundLive && !carrier && state.points > 0) hint = 'Rebound! Get to it for a tap-in.';
     else if (!carrier) hint = 'Skate over the loose puck to pick it up.';
     else if (state.actionUsed) hint = 'Action used. You can still skate.';
     else if (state.points === 0) hint = 'No points left to act with.';
@@ -110,8 +115,8 @@ export default function ActionPanel({ state, selected, onSelect, onAction }: Pro
   }
 
   return (
-    <div className="flex h-full flex-col gap-2">
-      <p className="flex items-baseline justify-between gap-2">
+    <div ref={panelRef} tabIndex={-1} {...focusRescue} className="flex h-full flex-col gap-2 outline-none">
+      <p className="flex flex-wrap items-baseline justify-between gap-x-2">
         <strong className={TEAM_TEXT[state.turn]}>
           {TEAM_NAMES[state.turn]}: {state.points} point{state.points === 1 ? '' : 's'} left
         </strong>
@@ -120,12 +125,12 @@ export default function ActionPanel({ state, selected, onSelect, onAction }: Pro
 
       {openMenu === 'main' && (
         <>
-          <div className="flex gap-1.5" role="group" aria-label="Choose a player">
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Choose a player">
             {teammates.map((skater) => (
               <button
                 key={skater.id}
                 type="button"
-                aria-label={`Select ${POSITION_NAMES[skater.label]}`}
+                aria-label={`Select ${POSITION_NAMES[skater.label]}${skater.id === carrier?.id ? ', has the puck' : ''}`}
                 aria-pressed={skater.id === selected.id}
                 onClick={() => onSelect(skater.id)}
                 className={`h-9 flex-1 rounded-lg border-2 text-sm font-bold ${

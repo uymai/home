@@ -30,3 +30,32 @@
   from { opacity: 0.15; }
   to { opacity: 0.7; }
 }
+
+/* A phone held sideways is too short to stack the ice on top of the controls, so they go side
+   by side. These rules sit outside Tailwind's layers, which is why they win over the utility
+   classes on the same elements. */
+@media (orientation: landscape) and (max-height: 34rem) {
+  .screen {
+    display: grid;
+    min-height: 0;
+    grid-template: 'ice header' auto 'ice controls' minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 20rem);
+  }
+  /* Lets the ice and controls join the grid above. */
+  .board {
+    display: contents;
+  }
+  .header {
+    grid-area: header;
+  }
+  .header svg {
+    height: 2.5rem;
+  }
+  .ice {
+    grid-area: ice;
+  }
+  .controls {
+    grid-area: controls;
+    height: auto;
+    min-height: 0;
+  }
+}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import DiceReport from './DiceReport';
 import styles from './hockey.module.css';
 import { TEAM_BACKGROUND } from './teamStyles';
@@ -16,7 +16,7 @@ const WORDS: Record<ContestReport['kind'], { suspense: string; attacker: string;
 function DiceRow({ name, side, rolls, total, revealed }: { name: string; side: ContestSide; rolls: DieRoll[]; total: number; revealed: boolean }) {
   const bonus = side.modifiers.reduce((sum, { value }) => sum + value, 0);
   return (
-    <div className="flex items-center justify-center gap-2">
+    <div className="flex flex-wrap items-center justify-center gap-2">
       <span className="w-16 text-right text-sm font-semibold">{name}</span>
       {rolls.map((roll, index) => (
         <span
@@ -45,11 +45,14 @@ type Props = {
   onContinue: () => void;
 };
 
-// The big moment after a pass, check or shot: the dice tumble, then the result lands. Passes
-// and checks cover the ice and controls. Shots take the whole screen, which also keeps the scoreboard
-// from giving the ending away. Give it a new `key` for each contest so the dice roll again.
+// The big moment after a pass, check or shot: the dice tumble, then the result lands. It takes
+// the whole screen so it can't be scrolled out of sight, and so the scoreboard can't give the
+// ending away. Give it a new `key` for each contest so the dice roll again.
 export default function ResultOverlay({ report, goal, onContinue }: Props) {
   const [revealed, setRevealed] = useState(false);
+  // Move keyboard and screen reader users here straight away. Continue takes over once it shows.
+  const overlayRef = useRef<HTMLDivElement>(null);
+  useEffect(() => overlayRef.current?.focus({ preventScroll: true }), []);
   useEffect(() => {
     const timer = setTimeout(() => setRevealed(true), TUMBLE_MS);
     return () => clearTimeout(timer);
@@ -58,25 +61,28 @@ export default function ResultOverlay({ report, goal, onContinue }: Props) {
   const { result, contest } = report;
   const words = WORDS[report.kind];
   const natural = result.attackRolls[0].value;
-  const isShot = report.kind === 'shot';
   const celebrate = revealed && goal !== null;
 
   return (
     <div
+      ref={overlayRef}
+      role="dialog"
+      aria-label="Dice result"
+      tabIndex={-1}
       // Tapping anywhere works: first to skip the tumble, then to move on.
       onClick={() => (revealed ? onContinue() : setRevealed(true))}
-      className={`${isShot ? 'fixed z-50' : 'absolute z-10 rounded-2xl'} inset-0 flex cursor-pointer overflow-y-auto p-4 text-center ${
+      className={`fixed inset-0 z-50 flex cursor-pointer overflow-y-auto outline-none p-4 text-center ${
         celebrate ? `${TEAM_BACKGROUND[goal.team]} text-white` : 'bg-white text-gray-900 dark:bg-slate-950 dark:text-gray-100'
       }`}
     >
       {celebrate && <div aria-hidden className={`pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-red-500 to-transparent opacity-40 ${styles.goalLight}`} />}
 
       {/* m-auto centers this, and still lets you scroll to the top if it doesn't fit. */}
-      <div className="m-auto flex flex-col items-center gap-3">
+      <div className="m-auto flex max-w-full flex-col items-center gap-3">
         <div role="status" className="relative">
           {report.setup && <p className="text-lg">{report.setup.headline}</p>}
           {!revealed && <p className="text-2xl font-bold">{words.suspense}</p>}
-          {celebrate && <p className={`text-7xl font-black tracking-tight sm:text-9xl ${styles.pop}`}>GOAL!</p>}
+          {celebrate && <p className={`text-[min(4.5rem,22vw)] leading-none font-black tracking-tight sm:text-9xl ${styles.pop}`}>GOAL!</p>}
           {revealed && <p className={`text-2xl font-bold ${celebrate ? '' : styles.pop}`}>{report.headline}</p>}
           {celebrate && (
             <p className="mt-2 text-3xl font-bold tabular-nums">
