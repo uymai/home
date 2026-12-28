@@ -50,6 +50,17 @@ describe('announcement', () => {
     expect(announcement(passed, carrier)).toContain('You can pass again.');
     expect(announcement({ ...passed, undo: skate }, carrier)).not.toContain(headline);
     expect(announcement({ ...passed, passingOpen: false }, carrier)).not.toContain(headline);
+    expect(announcement({ ...passed, points: 0 }, carrier)).not.toContain('You can pass again.');
+  });
+
+  it('mentions the extra movement after a missed check', () => {
+    expect(announcement({ ...roll, bonusMovement: 3 }, carrier)).toContain('Roll a d10 for movement, plus 3 for the missed check.');
+  });
+
+  it('says that winning a check leaves you your action', () => {
+    const won: GameState = { ...skate, undo: null, lastContest: { kind: 'check', success: true, headline: 'Home C takes it!' } as GameState['lastContest'] };
+    expect(announcement(won, carrier)).toContain('You still have your action.');
+    expect(announcement({ ...won, actionUsed: true }, carrier)).not.toContain('You still have your action.');
   });
 
   it('says where a loose puck is and warns when it is about to freeze', () => {

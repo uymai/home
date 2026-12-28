@@ -1,4 +1,5 @@
 import { carrierOf, nameOf, oneTimerContests } from './engine';
+import { Frame, frameAround } from './camera';
 import { FEET_PER_CELL, PointFt, cellCenterFt, targetGoalFt } from './rink';
 import { GameState } from './types';
 
@@ -12,7 +13,7 @@ export type Replay = {
   // Where the puck goes, in order.
   stops: PointFt[];
   // The part of the rink to zoom to.
-  frame: { left: number; right: number; top: number; bottom: number };
+  frame: Frame;
 };
 
 const FRAME_MARGIN_FT = 2 * FEET_PER_CELL;
@@ -36,17 +37,10 @@ export function oneTimerReplay(before: GameState, after: GameState, targetId: st
   const to = cellCenterFt(shooter.position);
   const goal = targetGoalFt(shooter.team);
   const passConnected = after.lastContest?.kind === 'shot';
-  const xs = [from.x, to.x, goal.x];
-  const ys = [from.y, to.y, goal.y];
   return {
     before,
     caption: `${nameOf(passer)} looks for ${nameOf(shooter)}…`,
     stops: passConnected ? [from, to, partWay(to, goal, SHOT_SHOWN)] : [from, partWay(from, to, MISSED_PASS_SHOWN)],
-    frame: {
-      left: Math.min(...xs) - FRAME_MARGIN_FT,
-      right: Math.max(...xs) + FRAME_MARGIN_FT,
-      top: Math.min(...ys) - FRAME_MARGIN_FT,
-      bottom: Math.max(...ys) + FRAME_MARGIN_FT,
-    },
+    frame: frameAround([from, to, goal], FRAME_MARGIN_FT),
   };
 }

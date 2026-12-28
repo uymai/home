@@ -46,13 +46,15 @@ type Props = {
   report: ContestReport;
   // Set only when this contest was a goal.
   goal: { team: Team; score: Record<Team, number>; isWinner: boolean } | null;
+  // Anything else the result changed, in a sentence.
+  aftermath: string | null;
   onContinue: () => void;
 };
 
 // The big moment after a pass, check or shot: the dice tumble, then the result lands. It takes
 // the whole screen so it can't be scrolled out of sight, and so the scoreboard can't give the
 // ending away. Give it a new `key` for each contest so the dice roll again.
-export default function ResultOverlay({ report, goal, onContinue }: Props) {
+export default function ResultOverlay({ report, goal, aftermath, onContinue }: Props) {
   const [revealed, setRevealed] = useState(false);
   // Opening the maths means they want to read it, so stop the clock.
   const [isReading, setIsReading] = useState(false);
@@ -102,6 +104,7 @@ export default function ResultOverlay({ report, goal, onContinue }: Props) {
           {!revealed && <p className="text-2xl font-bold">{words.suspense}</p>}
           {celebrate && <p className={`text-[min(4.5rem,22vw)] leading-none font-black tracking-tight sm:text-9xl ${styles.pop}`}>GOAL!</p>}
           {revealed && <p className={`text-2xl font-bold ${celebrate ? '' : styles.pop}`}>{report.headline}</p>}
+          {revealed && aftermath && <p>{aftermath}</p>}
           {celebrate && (
             <p className="mt-2 text-3xl font-bold tabular-nums">
               Home {goal.score.home} – {goal.score.away} Away
@@ -122,9 +125,15 @@ export default function ResultOverlay({ report, goal, onContinue }: Props) {
             {natural > 1 && natural < 20 && result.attackTotal === result.defendTotal && (
               <p className="relative font-semibold">A tie goes to the {words.attacker.toLowerCase()}!</p>
             )}
-            {/* Opening the maths shouldn't count as a tap to continue. */}
-            <details className="relative max-w-md text-sm" onClick={(event) => event.stopPropagation()} onToggle={() => setIsReading(true)}>
-              <summary className="cursor-pointer px-3 py-2 underline">Why?</summary>
+            {/* Opening the maths shouldn't count as a tap to continue. Reaching it with the
+                keyboard stops the clock too, or it could vanish just before they press it. */}
+            <details
+              className="relative max-w-md text-sm"
+              onClick={(event) => event.stopPropagation()}
+              onFocus={() => setIsReading(true)}
+              onToggle={() => setIsReading(true)}
+            >
+              <summary className="cursor-pointer px-6 py-3 underline">Why?</summary>
               <DiceReport report={report} />
             </details>
             {/* No handler of its own: the click bubbles up to the container. Left out when the

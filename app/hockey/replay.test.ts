@@ -18,7 +18,7 @@ function before(seed: string): GameState {
     points: 10,
     roll: 10,
     skaters: base.skaters.map((skater) => ({ ...skater, position: at[skater.id] ?? skater.position })),
-    puck: { carrierId: 'home-c', position: PASSER, turnsHeld: 0, justWon: false },
+    puck: { carrierId: 'home-c', position: PASSER, turnsHeld: 0, justWon: false, lostBy: null },
   };
 }
 

@@ -51,8 +51,10 @@ export type Puck = {
   // How many of their team's turns the carrier has started with the puck already theirs. So 0
   // for the rest of the turn they got it in, and back to 0 whenever it changes hands.
   turnsHeld: number;
-  // Taken off the other team or picked up loose since this team's last turn began.
+  // Taken from the other team, on the ice or off a stick, since this team's last turn began.
   justWon: boolean;
+  // While the puck is loose: the team that had it last. Null when carried or at a faceoff.
+  lostBy: Team | null;
 };
 
 // --- Contests: any dice roll that decides a pass, shot or check -----------------------
@@ -90,6 +92,8 @@ export type Phase = 'faceoff' | 'roll' | 'skate' | 'game-over';
 export type SkateRoute = {
   to: Position;
   cost: number;
+  // How far that is on the ice, in cells.
+  length: number;
   // Labels of teammates who would end up offside because of it, the skater included.
   offside: string[];
   // The game as it would be on arrival.
@@ -106,7 +110,10 @@ export type GameState = {
   // This turn's movement: what was rolled, and what is left to spend.
   roll: number | null;
   points: number;
+  // Added to the next movement roll, because the other team's check has just missed.
+  bonusMovement: number;
   // Each turn allows one action: a shot, a check, protecting the puck, or a passing play.
+  // Winning a check hands it straight back, to use on something else.
   actionUsed: boolean;
   // A passing play is under way: every pass this turn has connected, so another is allowed.
   passingOpen: boolean;

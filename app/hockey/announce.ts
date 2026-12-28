@@ -32,7 +32,7 @@ export function announcement(state: GameState, selected: Skater): string {
     case 'faceoff':
       return `${news}Faceoff. Drop the puck.`;
     case 'roll':
-      return `${news}${team}'s turn. Roll a d${movementDie(state)} for movement.`;
+      return `${news}${team}'s turn. Roll a d${movementDie(state)} for movement${state.bonusMovement > 0 ? `, plus ${state.bonusMovement} for the missed check` : ''}.`;
     case 'game-over':
       return state.winner ? `${TEAM_NAMES[state.winner]} wins the game.` : '';
     case 'skate':
@@ -41,6 +41,7 @@ export function announcement(state: GameState, selected: Skater): string {
         // enough though, not again after every bit of skating.
         ...(state.passingOpen && !state.undo && state.lastContest ? [state.lastContest.headline] : []),
         `${team} has ${state.points} point${state.points === 1 ? '' : 's'} left.`,
+        ...(state.lastContest?.kind === 'check' && state.lastContest.success && !state.actionUsed && !state.undo ? ['You still have your action.'] : []),
         `Selected: ${skaterDescription(state, selected)}.`,
         ...(state.passingOpen && state.points > 0 ? ['You can pass again.'] : []),
         ...(carrierOf(state) ? [] : [`The puck is loose: ${locationName(state.puck.position)}.`]),
