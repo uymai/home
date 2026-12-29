@@ -40,6 +40,20 @@ export const CATEGORIES: Category[] = [
         color: "bg-emerald-100 dark:bg-emerald-950",
       },
       {
+        title: "FreeCell",
+        description: "Every card face up, four free cells, no luck. Game numbers match Windows, so #11982 is still unwinnable.",
+        url: "/finaglings/freecell",
+        icon: "/window.svg",
+        color: "bg-teal-100 dark:bg-teal-950",
+      },
+      {
+        title: "Spider",
+        description: "Spider solitaire in 1, 2 or 4 suits, with undo and hints. Clear eight King-to-Ace runs. Also no ad banner.",
+        url: "/finaglings/spider",
+        icon: "/window.svg",
+        color: "bg-green-100 dark:bg-green-950",
+      },
+      {
         title: "Cello Sneak",
         description: "Top-down stealth: sneak a cello past a security guard and into Canadian Tire. Hide in hedges, toss loonies, don't go bonk.",
         url: "/finaglings/cello-sneak",

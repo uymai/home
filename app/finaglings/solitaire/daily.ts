@@ -1,31 +1,9 @@
 // Seeds, the daily deal, and the share text. Kept free of React so it can be tested.
 
+import { formatDuration, parseDaily, parseSeed } from '../../components/cards/seed';
 import { SUITS, SUIT_SYMBOL, type DrawCount, type GameState } from './engine';
 
-/** Local calendar date as YYYY-MM-DD, so the daily deal flips at the player's midnight. */
-export function dateKey(date: Date): string {
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${date.getFullYear()}-${m}-${d}`;
-}
-
-export function isDateKey(s: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}$/.test(s);
-}
-
-/** FNV-1a: turns the date into the same 32-bit seed for everyone. */
-export function dailySeed(key: string): number {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < key.length; i++) {
-    h ^= key.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return h >>> 0;
-}
-
-export function randomSeed(rng: () => number = Math.random): number {
-  return Math.floor(rng() * 0x100000000) >>> 0;
-}
+export { dailySeed, dateKey, formatDuration, isDateKey, randomSeed } from '../../components/cards/seed';
 
 export interface DealParams {
   seed: number | null; // ?seed=123
@@ -36,13 +14,8 @@ export interface DealParams {
 
 export function parseParams(search: string, today: string): DealParams {
   const q = new URLSearchParams(search);
-  const seedRaw = q.get('seed');
-  const seed = seedRaw !== null && /^\d+$/.test(seedRaw) ? Number(seedRaw) >>> 0 : null;
-  let daily: string | null = null;
-  if (q.has('daily')) {
-    const v = q.get('daily') ?? '';
-    daily = isDateKey(v) ? v : today;
-  }
+  const seed = parseSeed(q.get('seed'));
+  const daily = parseDaily(q, today);
   const drawRaw = q.get('draw');
   const draw: DrawCount | null = drawRaw === '1' ? 1 : drawRaw === '3' ? 3 : null;
   return { seed, daily, draw, test: q.get('test') };
@@ -51,11 +24,6 @@ export function parseParams(search: string, today: string): DealParams {
 /** The query string that reproduces a deal. */
 export function dealQuery(deal: { seed: number; daily: string | null }, draw: DrawCount): string {
   return deal.daily ? `?daily=${deal.daily}&draw=${draw}` : `?seed=${deal.seed}&draw=${draw}`;
-}
-
-export function formatDuration(ms: number): string {
-  const s = Math.floor(ms / 1000);
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
 export function cardsHomeBySuit(game: GameState): Record<string, number> {

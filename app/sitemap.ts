@@ -15,6 +15,8 @@ const PATHS = [
   "/finaglings/cello-sneak",
   "/finaglings/no-bags-please",
   "/finaglings/solitaire",
+  "/finaglings/freecell",
+  "/finaglings/spider",
   "/finaglings/toilet-paper-math",
   "/finaglings/binary",
   "/finaglings/big-o",
