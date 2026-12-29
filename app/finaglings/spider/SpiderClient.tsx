@@ -164,7 +164,7 @@ function Game() {
 
   const showHint = () => {
     if (!nextHint) {
-      flash(blocker ? (blocker === 'No deals left' ? 'No moves left. Undo, or try another game.' : 'Nothing to move. Fill the empty column, then deal.') : 'Nothing useful to move. Deal a new row.');
+      flash(blocker ? (blocker === 'No deals left' ? 'No useful moves left. Undo, or try another game.' : 'Nothing to move. Fill the empty column, then deal.') : 'Nothing useful to move. Deal a new row.');
       return;
     }
     const pile = game.tableau[nextHint.src.index];
@@ -185,7 +185,7 @@ function Game() {
       onDrag: (dx, dy) => setDrag({ ids, dx, dy }),
       onEnd: () => setDrag(null),
       onTap: () => play(smartMove(game, src)),
-      onDrop: (dx, dy, cx, cy) => {
+      onDrop: (dx, dy, cx) => {
         const cols = [
           columnAt(p.x + dx + layout.cardW / 2, layout.cardW, layout.gap, COLUMNS),
           columnAt(cx - board.left, layout.cardW, layout.gap, COLUMNS),
@@ -309,7 +309,7 @@ function Game() {
       {pickingBack && <CardBackPicker backId={backId} onChoose={chooseBack} />}
 
       <div className="min-h-6 mb-1 text-sm text-amber-700 dark:text-amber-400" aria-live="polite">
-        {note || (outOfMoves && 'No moves left. Undo, or try another game.')}
+        {note || (outOfMoves && 'No useful moves left. Undo, or try another game.')}
       </div>
 
       <div className="rounded-xl bg-emerald-800 p-2 sm:p-3 shadow-inner">

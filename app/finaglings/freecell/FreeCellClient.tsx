@@ -96,7 +96,8 @@ function initialDeal(): Deal {
   return { game: game && game > 0 ? game : randomGame(), daily: null, test: false };
 }
 
-const dealGame = (deal: Deal) => autoplayAll(deal.test ? nearlyWonGame() : newGame(deal.game));
+// The test board skips the opening auto-moves, or it would win itself on load.
+const dealGame = (deal: Deal) => (deal.test ? nearlyWonGame() : autoplayAll(newGame(deal.game)));
 
 function Game() {
   const [initial] = useState(initialDeal);
