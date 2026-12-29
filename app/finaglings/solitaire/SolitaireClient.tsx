@@ -2,13 +2,10 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  RANK_LABEL,
-  SUIT_SYMBOL,
   autoStep,
   canAutoComplete,
   cardsAt,
   drawFromStock,
-  isRed,
   isWon,
   moveCards,
   mulberry32,
@@ -22,19 +19,9 @@ import {
   type Target,
 } from './engine';
 import { dailySeed, dateKey, dealQuery, formatDuration, parseParams, randomSeed, shareText } from './daily';
+import { CardBack, CardBackPicker, CardFace, useCardBack } from '../../components/cards/CardViews';
 
 const MODE_KEY = 'solitaire-draw-count';
-const BACK_KEY = 'solitaire-card-back';
-const CARD_BACKS = [
-  { id: 'classic', name: 'Classic', src: '/finaglings/solitaire/card-back.jpg' },
-  { id: 'mask', name: 'Masked', src: '/finaglings/solitaire/card-back-mask.jpg' },
-  { id: 'tired', name: 'Tired', src: '/finaglings/solitaire/card-back-tired.jpg' },
-  { id: 'pirate', name: 'Pirate', src: '/finaglings/solitaire/card-back-pirate.jpg' },
-  { id: 'hero', name: 'Hero', src: '/finaglings/solitaire/card-back-hero.jpg' },
-  { id: 'vampire', name: 'Vampire', src: '/finaglings/solitaire/card-back-vampire.jpg' },
-  { id: 'chef', name: 'Chef', src: '/finaglings/solitaire/card-back-chef.jpg' },
-] as const;
-type BackId = (typeof CARD_BACKS)[number]['id'];
 const DRAG_THRESHOLD = 6;
 
 type Loc = Source | { kind: 'stock' };
@@ -95,48 +82,6 @@ function computeLayout(game: GameState, width: number): Layout {
 
 const formatTime = formatDuration;
 
-// ---- Card visuals ----------------------------------------------------------
-
-function CardFace({ card, w }: { card: Card; w: number }) {
-  const color = isRed(card.suit) ? 'text-red-600' : 'text-gray-900';
-  const corner = Math.max(10, w * 0.24);
-  return (
-    <div className={`absolute inset-0 rounded-[8%/6%] bg-white border border-gray-300 shadow-sm ${color} select-none`}>
-      <div className="absolute leading-none font-bold text-center" style={{ left: w * 0.06, top: w * 0.05, fontSize: corner }}>
-        <div>{RANK_LABEL[card.rank]}</div>
-        <div style={{ fontSize: corner * 0.9 }}>{SUIT_SYMBOL[card.suit]}</div>
-      </div>
-      <div className="absolute leading-none" style={{ right: w * 0.07, top: w * 0.07, fontSize: corner * 0.85 }}>
-        {SUIT_SYMBOL[card.suit]}
-      </div>
-      <div
-        className="absolute inset-x-0 flex justify-center leading-none"
-        style={{ bottom: w * 0.12, fontSize: card.rank > 10 ? w * 0.4 : w * 0.55 }}
-      >
-        {card.rank > 10 ? (
-          <span className="font-serif font-bold">
-            {RANK_LABEL[card.rank]}
-            {SUIT_SYMBOL[card.suit]}
-          </span>
-        ) : (
-          SUIT_SYMBOL[card.suit]
-        )}
-      </div>
-    </div>
-  );
-}
-
-function CardBack({ src }: { src: string }) {
-  return (
-    <div className="absolute inset-0 rounded-[8%/6%] bg-white border border-gray-300 shadow-sm p-[5%]">
-      <div
-        className="w-full h-full rounded-[6%/4%]"
-        style={{ backgroundImage: `url(${src})`, backgroundSize: 'cover', backgroundPosition: 'center' }}
-      />
-    </div>
-  );
-}
-
 // ---- Game ------------------------------------------------------------------
 
 interface DragState {
@@ -162,15 +107,6 @@ function readMode(): DrawCount {
     return window.localStorage.getItem(MODE_KEY) === '3' ? 3 : 1;
   } catch {
     return 1;
-  }
-}
-
-function readBack(): BackId {
-  try {
-    const saved = window.localStorage.getItem(BACK_KEY);
-    return CARD_BACKS.find((b) => b.id === saved)?.id ?? 'classic';
-  } catch {
-    return 'classic';
   }
 }
 
@@ -219,9 +155,8 @@ function Game() {
   const [now, setNow] = useState(0);
   const [autoRunning, setAutoRunning] = useState(false);
   const [drag, setDrag] = useState<DragState | null>(null);
-  const [backId, setBackId] = useState<BackId>(readBack);
+  const { backId, backSrc, chooseBack } = useCardBack();
   const [pickingBack, setPickingBack] = useState(false);
-  const backSrc = CARD_BACKS.find((b) => b.id === backId)!.src;
   const [width, setWidth] = useState(0);
   const boardRef = useRef<HTMLDivElement>(null);
 
@@ -412,15 +347,6 @@ function Game() {
     }
     window.setTimeout(() => setShareNote(''), 2500);
   };
-  const chooseBack = (id: BackId) => {
-    setBackId(id);
-    try {
-      window.localStorage.setItem(BACK_KEY, id);
-    } catch {
-      /* fine */
-    }
-  };
-
   const { cardW, cardH, colX, tableauTop } = layout;
   const slot = 'absolute rounded-[8%/6%] border-2 border-white/25';
 
@@ -516,26 +442,7 @@ function Game() {
         </span>
       </div>
 
-      {pickingBack && (
-        <div className="mb-2 flex flex-wrap gap-2" role="radiogroup" aria-label="Card back">
-          {CARD_BACKS.map((b) => (
-            <button
-              key={b.id}
-              type="button"
-              role="radio"
-              aria-checked={b.id === backId}
-              aria-label={b.name}
-              title={b.name}
-              onClick={() => chooseBack(b.id)}
-              className={`relative w-12 sm:w-14 aspect-[5/7] rounded-md ${
-                b.id === backId ? 'ring-4 ring-amber-500' : 'opacity-75 hover:opacity-100'
-              }`}
-            >
-              <CardBack src={b.src} />
-            </button>
-          ))}
-        </div>
-      )}
+      {pickingBack && <CardBackPicker backId={backId} onChoose={chooseBack} />}
 
       <div className="rounded-xl bg-emerald-800 p-2 sm:p-3 shadow-inner">
         <div ref={boardRef} className="relative select-none" style={{ height: layout.height }}>

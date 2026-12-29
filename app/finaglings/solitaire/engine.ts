@@ -2,15 +2,14 @@
 // returns a new GameState (or null when the move is illegal), which makes undo
 // a simple stack of past states in the client.
 
-export type Suit = 'S' | 'H' | 'D' | 'C';
-export type DrawCount = 1 | 3;
+import { RANK_LABEL, createDeck, isRed, shuffle, type Card, type Suit } from '../../components/cards/deck';
 
-export interface Card {
-  id: string;
-  suit: Suit;
-  rank: number; // 1 = Ace … 13 = King
-  faceUp: boolean;
-}
+// The card basics live in the shared card module; re-exported so Klondike's
+// callers and tests keep importing them from here.
+export { RANK_LABEL, SUIT_SYMBOL, SUITS, createDeck, isRed, mulberry32, shuffle } from '../../components/cards/deck';
+export type { Card, Suit } from '../../components/cards/deck';
+
+export type DrawCount = 1 | 3;
 
 export interface GameState {
   stock: Card[]; // last element is the top (next to draw)
@@ -28,45 +27,6 @@ export type Source =
   | { kind: 'tableau'; index: number; cardIndex: number };
 
 export type Target = { kind: 'foundation'; index: number } | { kind: 'tableau'; index: number };
-
-export const SUITS: Suit[] = ['S', 'H', 'D', 'C'];
-export const SUIT_SYMBOL: Record<Suit, string> = { S: '♠', H: '♥', D: '♦', C: '♣' };
-export const RANK_LABEL = ['', 'A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
-
-export function isRed(suit: Suit): boolean {
-  return suit === 'H' || suit === 'D';
-}
-
-/** Small seeded PRNG so deals are reproducible in tests. */
-export function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-export function createDeck(): Card[] {
-  const deck: Card[] = [];
-  for (const suit of SUITS) {
-    for (let rank = 1; rank <= 13; rank++) {
-      deck.push({ id: `${RANK_LABEL[rank]}${suit}`, suit, rank, faceUp: false });
-    }
-  }
-  return deck;
-}
-
-export function shuffle<T>(items: T[], rng: () => number): T[] {
-  const out = items.slice();
-  for (let i = out.length - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1));
-    [out[i], out[j]] = [out[j], out[i]];
-  }
-  return out;
-}
 
 export function newGame(drawCount: DrawCount, rng: () => number = Math.random): GameState {
   const deck = shuffle(createDeck(), rng);
