@@ -1,4 +1,17 @@
-import { JUST_WON_BONUS, MISSED_CHECK_MOVEMENT, TEAM_NAMES, carrierOf, coldHands, isOffside, opponentOf, profileOf, shotContest } from './engine';
+import {
+  MISSED_CHECK_MOVEMENT,
+  PROTECT_BONUS,
+  TEAM_NAMES,
+  carrierOf,
+  coldHands,
+  isInOwnEnd,
+  isOffside,
+  opponentOf,
+  profileOf,
+  protectorAtTurnEnd,
+  shotContest,
+  turnsUntilFrozen,
+} from './engine';
 import { checkOptions, oneTimerOptions, passOptions, teammatesOf } from './options';
 import { isInAttackingHalf, isInAttackingZone, isInFrontOfGoalLine, openNetFraction } from './rink';
 import { GameState, Skater } from './types';
@@ -26,7 +39,7 @@ export function skaterNote(state: GameState, selected: Skater, willBeOffside: st
   const carrier = carrierOf(state);
   const cold = coldHands(state).value;
   if (carrier?.id === selected.id && cold < 0) {
-    return `Cold hands −${Math.abs(cold)}. Make a longer pass.`;
+    return `Cold hands −${Math.abs(cold)}. Pass it ${isInOwnEnd(selected) ? 'out of your end' : 'on'}.`;
   }
   // While moving a goalie, that is how much net the puck can currently see.
   if (selected.profileId === 'goalie' && carrier?.team !== selected.team && isInFrontOfGoalLine(state.puck.position, opponent)) {
@@ -81,6 +94,15 @@ export function actionHint(state: GameState, selected: Skater): string | null {
   return 'Get next to the puck carrier to throw a check.';
 }
 
+// What ending the turn now does with the puck, for the End turn button.
+export function endTurnNote(state: GameState): string | null {
+  if (turnsUntilFrozen(state) === 1) {
+    return 'Whistle, faceoff';
+  }
+  const protector = protectorAtTurnEnd(state);
+  return protector && `${protector.label} protects, +${PROTECT_BONUS}`;
+}
+
 // What a check changed besides the puck, for the dice screen. Null after anything else.
 export function checkAftermath(state: GameState): string | null {
   if (state.lastContest?.kind !== 'check') {
@@ -92,8 +114,8 @@ export function checkAftermath(state: GameState): string | null {
   return state.points > 0 ? 'You still have your action.' : null;
 }
 
-// Why the puck carrier can't shoot, or finish with a one-timer, or protect the puck. Without
-// this the buttons just come and go. Empty when the reason is plain: no puck, points or action.
+// Why the puck carrier can't shoot, or finish with a one-timer. Without this the buttons just come
+// and go. Empty when the reason is plain: no puck, points or action.
 export function missingActions(state: GameState): string[] {
   const carrier = carrierOf(state);
   if (state.phase !== 'skate' || carrier?.team !== state.turn || state.points === 0 || (state.actionUsed && !state.passingOpen)) {
@@ -110,9 +132,6 @@ export function missingActions(state: GameState): string[] {
     if (inZone.length === 0) reasons.push('One-timer: needs a teammate onside in the attacking zone.');
     else if (state.points < 2) reasons.push('One-timer: needs 2 points, to pass and to shoot.');
     else reasons.push('One-timer: needs a teammate in front of the net.');
-  }
-  if (state.puck.justWon) {
-    reasons.push(`Protect puck: no need, you get +${JUST_WON_BONUS} for just winning it.`);
   }
   return reasons;
 }

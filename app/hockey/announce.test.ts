@@ -18,7 +18,7 @@ describe('skaterDescription', () => {
     const carrying: GameState = {
       ...state,
       puck: { ...state.puck, carrierId: 'home-c' },
-      skaters: state.skaters.map((skater) => (skater.id === 'home-c' ? { ...skater, braced: true } : skater)),
+      skaters: state.skaters.map((skater) => (skater.id === 'home-c' ? { ...skater, protecting: true } : skater)),
     };
     expect(skaterDescription(carrying, find(carrying, 'home-c'))).toBe('Home C, Center, center ice, column 20, row 9, has the puck, protecting it');
   });

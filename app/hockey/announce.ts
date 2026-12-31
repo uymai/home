@@ -18,7 +18,7 @@ export function skaterDescription(state: GameState, skater: Skater): string {
     profileOf(skater).role,
     locationName(skater.position),
     ...(state.puck.carrierId === skater.id ? ['has the puck'] : []),
-    ...(skater.braced ? ['protecting it'] : []),
+    ...(skater.protecting ? ['protecting it'] : []),
     ...(isOffside(state, skater) ? ['offside'] : []),
   ].join(', ');
 }

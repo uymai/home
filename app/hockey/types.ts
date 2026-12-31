@@ -38,8 +38,9 @@ export type Skater = {
   position: Position;
   // Steps this skater can still take this turn without spending the team's points.
   freeSteps: number;
-  // Set by the `brace` action, "Protect puck" on screen; makes the puck harder to steal.
-  braced: boolean;
+  // Their team ended its turn with them holding the puck and its action unused, so the puck is
+  // harder to take off them until its next turn.
+  protecting: boolean;
   // Got into the attacking zone before the puck, and hasn't been back out since.
   offside: boolean;
 };
@@ -51,10 +52,6 @@ export type Puck = {
   // How many of their team's turns the carrier has started with the puck already theirs. So 0
   // for the rest of the turn they got it in, and back to 0 whenever it changes hands.
   turnsHeld: number;
-  // Taken from the other team, on the ice or off a stick, since this team's last turn began.
-  justWon: boolean;
-  // While the puck is loose: the team that had it last. Null when carried or at a faceoff.
-  lostBy: Team | null;
 };
 
 // --- Contests: any dice roll that decides a pass, shot or check -----------------------
@@ -112,8 +109,8 @@ export type GameState = {
   points: number;
   // Added to the next movement roll, because the other team's check has just missed.
   bonusMovement: number;
-  // Each turn allows one action: a shot, a check, protecting the puck, or a passing play.
-  // Winning a check hands it straight back, to use on something else.
+  // Each turn allows one action: a shot, a check or a passing play. Left unused, it protects
+  // the puck. Winning a check hands it straight back, to use on something else.
   actionUsed: boolean;
   // A passing play is under way: every pass this turn has connected, so another is allowed.
   passingOpen: boolean;
@@ -138,6 +135,5 @@ export type GameAction =
   | { type: 'shoot' }
   | { type: 'one-timer'; targetId: string }
   | { type: 'check'; skaterId: string }
-  | { type: 'brace' }
   | { type: 'end-turn' }
   | { type: 'new-game'; seed?: string };

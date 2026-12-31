@@ -15,10 +15,10 @@ import { frameAround, nearestTo, sharedFocus } from './camera';
 import {
   FREEZE_AFTER_TURNS,
   GOALS_TO_WIN,
-  JUST_WON_BONUS,
   MISSED_CHECK_MOVEMENT,
   PROFILES,
-  SHORT_PASS_CELLS,
+  PROTECT_BONUS,
+  QUICK_SHOT_BONUS,
   TEAM_NAMES,
   carrierOf,
   createInitialState,
@@ -438,7 +438,7 @@ export default function HockeyClient() {
                       aria-pressed={isSkating && skater.id === selected.id}
                       disabled={!isSkating || isWaiting || skater.team !== state.turn}
                       onClick={() => (target ? chooseTarget(skater.id) : select(skater.id))}
-                      className={`absolute flex -translate-x-1/2 -translate-y-1/2 items-center justify-center font-bold text-white transition-all duration-300 motion-reduce:transition-none ${TEAM_TOKEN[skater.team]} ${ring} ${skater.braced ? 'outline-2 outline-offset-4 outline-dashed outline-slate-700 focus-visible:outline-4 focus-visible:outline-solid dark:outline-slate-200' : ''}`}
+                      className={`absolute flex -translate-x-1/2 -translate-y-1/2 items-center justify-center font-bold text-white transition-all duration-300 motion-reduce:transition-none ${TEAM_TOKEN[skater.team]} ${ring} ${skater.protecting ? 'outline-2 outline-offset-4 outline-dashed outline-slate-700 focus-visible:outline-4 focus-visible:outline-solid dark:outline-slate-200' : ''}`}
                       style={{ ...placeOnRink(center), width: size, height: size, fontSize: size * 0.42 }}
                     >
                       {skater.label}
@@ -567,7 +567,7 @@ export default function HockeyClient() {
               <li>C is your center, LW and RW are wings, LD and RD are defense, and G is the goalie.</li>
               <li>First to {GOALS_TO_WIN} goals wins. Home attacks right, Away attacks left.</li>
               <li>Roll a d20 for movement points, or a d10 right after a faceoff. Spend them on as many of your players as you like.</li>
-              <li>You get one action a turn: a passing play, a shot, a check, or protecting the puck, which makes the carrier harder to check until your next turn.</li>
+              <li>You get one action a turn: a passing play, a shot or a check.</li>
               <li>
                 A passing play can be as many passes as you like, 1 point each, as long as they connect. Skate players into position in between.
                 Once you have passed, the only shot you can take is a one-timer.
@@ -587,12 +587,12 @@ export default function HockeyClient() {
               <li>Check from between the carrier and your own net, not from behind. Teammates closing in and the boards both help.</li>
               <li>
                 Don&apos;t sit on the puck. A player gets worse with it every turn they hold it, and after {FREEZE_AFTER_TURNS} full turns it freezes:
-                whistle, faceoff in that zone. A goalie gets just one. Passing warms it up again, as long as it goes {SHORT_PASS_CELLS} squares or more.
+                whistle, faceoff in that zone. A goalie gets just one. Passing warms it up again, unless the pass ends in your own end.
               </li>
               <li>A big check win steals the puck. A narrow one knocks it loose, so keep some movement to chase it. Either way you get your action back, so you can pass or shoot.</li>
               <li>Miss a check and the other team gets +{MISSED_CHECK_MOVEMENT} movement on their next roll.</li>
-              <li>Take the puck from the other team and you are +{JUST_WON_BONUS} against checks until your next turn, so it&apos;s hard to steal straight back.</li>
-              <li>Get to your own rebound in the same turn and you can tap it in: the only second shot in the game.</li>
+              <li>End your turn with the puck and your action unused, and the carrier protects it: +{PROTECT_BONUS} against checks until your next turn.</li>
+              <li>Get to your own rebound in the same turn and you can tap it in: the only second shot in the game. One-timers and tap-ins are both quick shots: +{QUICK_SHOT_BONUS}.</li>
               <li>Tap any colored square to skate there by the cheapest route. Undo takes back skating, but never dice.</li>
               <li>Skate over a loose puck to pick it up. Drag the ice to look around, or tap the small map to see all of it.</li>
               <li>To pass, open the list and tap a button, or tap your teammate on the ice.</li>

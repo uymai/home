@@ -1,14 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BRACE_BONUS,
   CLEAN_STEAL_MARGIN,
   FORWARD_FREE_STEPS,
   FREEZE_AFTER_TURNS,
-  JUST_WON_BONUS,
   MISSED_CHECK_MOVEMENT,
+  PROTECT_BONUS,
   GOALS_TO_WIN,
   KNOCKED_LOOSE_CELLS,
-  canBrace,
   isOffside,
   skateRoutes,
   DEFENSE_FAR_STEP_COST,
@@ -332,7 +330,6 @@ describe('undoing a skate', () => {
     expect(carrying.undo).not.toBeNull();
     for (const action of [
       { type: 'pass', targetId: 'home-ld' },
-      { type: 'brace' },
       { type: 'shoot' },
       { type: 'one-timer', targetId: 'home-lw' },
       { type: 'end-turn' },
@@ -379,7 +376,7 @@ describe('checking', () => {
     const stolen = untilOutcome(setup, check, (state) => margin(state) >= CLEAN_STEAL_MARGIN);
     expect(stolen.puck).toMatchObject({ carrierId: 'home-c', position: { col: 19, row: 8 } });
 
-    const loose = untilOutcome(setup, check, (state) => state.lastContest!.success && margin(state) < CLEAN_STEAL_MARGIN && !isNatural20(state));
+    const loose = untilOutcome(setup, check, (state) => state.lastContest!.success && margin(state) < CLEAN_STEAL_MARGIN);
     expect(loose.puck.carrierId).toBeNull();
     expect(distanceInCells(loose.puck.position, { col: 20, row: 8 })).toBeLessThanOrEqual(KNOCKED_LOOSE_CELLS);
 
@@ -393,18 +390,17 @@ describe('checking', () => {
     }
   });
 
-  it('always steals it cleanly on a natural 20', () => {
-    // One point against a braced carrier, so a 20 usually wins narrowly or not at all on totals.
-    const hard = { ...setup, points: 1 };
-    const state = untilOutcome(hard, check, (next) => isNatural20(next) && margin(next) < CLEAN_STEAL_MARGIN);
-    expect(state.puck.carrierId).toBe('home-c');
+  it('always works on a natural 20, but still has to win by enough to steal it', () => {
+    const state = untilOutcome({ ...setup, points: 1 }, check, (next) => isNatural20(next) && margin(next) < CLEAN_STEAL_MARGIN);
+    expect(state.lastContest!.success).toBe(true);
+    expect(state.puck.carrierId).toBeNull();
   });
 
   it('gives you your action back when it works, so a steal can turn into a chance', () => {
     const inTheirEnd: Setup = { carrier: 'away-c', points: 12, at: { 'away-c': { col: 33, row: 8 }, 'home-c': { col: 32, row: 8 } } };
     const stolen = untilOutcome(inTheirEnd, check, (state) => state.puck.carrierId === 'home-c');
     expect(shotContest(stolen)).not.toBeNull();
-    expect(shotContest(stolen)!.attack.modifiers.map(({ label }) => label)).not.toContain('Rebound');
+    expect(shotContest(stolen)!.attack.modifiers.map(({ label }) => label)).not.toContain('Quick shot');
     expect(passContest(stolen, 'home-ld')).not.toBeNull();
 
     const loose = untilOutcome(inTheirEnd, check, (state) => state.puck.carrierId === null);
@@ -432,98 +428,50 @@ describe('checking', () => {
     const won = untilOutcome(setup, check, (state) => state.lastContest!.success);
     expect(won.bonusMovement).toBe(0);
   });
-
-  it('is harder against a carrier who braced to take the check', () => {
-    const state = board(setup);
-    const braced = { ...state, skaters: state.skaters.map((s) => (s.id === 'away-c' ? { ...s, braced: true } : s)) };
-    expect(contestChance(checkContest(braced, 'home-c')!)).toBeLessThan(contestChance(checkContest(state, 'home-c')!));
-    expect(checkContest(braced, 'home-c')!.defend.modifiers).toContainEqual(expect.objectContaining({ value: BRACE_BONUS }));
-  });
 });
 
-describe('just won the puck', () => {
+describe('protecting the puck', () => {
   const nextToEachOther = { 'home-c': { col: 19, row: 8 }, 'away-c': { col: 20, row: 8 } };
-  const steal: Setup = { carrier: 'away-c', at: nextToEachOther, points: 12 };
-  const check: GameAction = { type: 'check', skaterId: 'home-c' };
+  const endTurn = (state: GameState) => reduceGameState(state, { type: 'end-turn' });
+  const roll = (state: GameState) => reduceGameState(state, { type: 'roll' });
+  const isProtecting = (state: GameState, id: string) => find(state, id).protecting;
 
-  it('makes the carrier harder to check', () => {
-    const bonus = (justWon: boolean) => checkContest(board({ ...steal, justWon }), 'home-c')!.defend.modifiers.find(({ label }) => label === 'Just won it');
-    expect(bonus(true)?.value).toBe(JUST_WON_BONUS);
-    expect(bonus(false)).toBeUndefined();
+  it('comes from ending your turn with the puck and your action unused', () => {
+    const theirTurn = endTurn(board({ carrier: 'home-c', at: nextToEachOther }));
+    expect(theirTurn.skaters.filter(({ protecting }) => protecting).map(({ id }) => id)).toEqual(['home-c']);
+    expect(theirTurn.log.at(-1)).toMatch(/protects the puck/);
+    const contest = checkContest({ ...roll(theirTurn), points: 10 }, 'away-c')!;
+    expect(contest.defend.modifiers).toContainEqual({ label: 'Protecting', value: PROTECT_BONUS });
   });
 
-  it('comes from a steal, a loose puck or an interception', () => {
-    expect(untilOutcome(steal, check, (next) => next.puck.carrierId === 'home-c').puck.justWon).toBe(true);
-
-    const beside = board({ puckAt: { col: 21, row: 8 }, at: { 'home-c': { col: 20, row: 8 }, 'away-c': { col: 25, row: 8 } } });
-    expect(reduceGameState(beside, { type: 'step', skaterId: 'home-c', direction: 'E' }).puck).toMatchObject({ carrierId: 'home-c', justWon: true });
-
-    const lane: Setup = { carrier: 'home-c', at: { 'home-c': { col: 14, row: 8 }, 'home-lw': { col: 24, row: 8 }, 'away-c': { col: 19, row: 8 } } };
-    const picked = untilOutcome(lane, { type: 'pass', targetId: 'home-lw' }, (next) => next.puck.carrierId === 'away-c');
-    expect(picked.puck.justWon).toBe(true);
+  it('does not come with an action, so you can act or protect but not both', () => {
+    const none = (state: GameState) => state.skaters.every(({ protecting }) => !protecting);
+    expect(none(endTurn(board({ carrier: 'home-c', actionUsed: true })))).toBe(true);
+    const passed = untilOutcome({ carrier: 'home-c' }, { type: 'pass', targetId: 'home-lw' }, (next) => next.lastContest!.success);
+    expect(none(endTurn(passed))).toBe(true);
+    // Nor to a team without the puck, or to whoever they left it with.
+    expect(none(endTurn(board({ carrier: 'away-c' })))).toBe(true);
+    expect(none(endTurn(board({ carrier: null })))).toBe(true);
   });
 
-  it('does not come from picking up a puck your own team lost', () => {
-    const missed = untilOutcome({ carrier: 'home-c' }, { type: 'pass', targetId: 'home-lw' }, (next) => next.puck.carrierId === null);
-    expect(missed.puck.lostBy).toBe('home');
-    const pickUp = (lostBy: Team) =>
-      reduceGameState(board({ lostBy, puckAt: { col: 21, row: 8 }, at: { 'home-c': { col: 20, row: 8 }, 'away-c': { col: 25, row: 8 } } }), {
-        type: 'step',
-        skaterId: 'home-c',
-        direction: 'E',
-      });
-    expect(pickUp('home').puck).toMatchObject({ carrierId: 'home-c', justWon: false });
-    expect(pickUp('away').puck).toMatchObject({ carrierId: 'home-c', justWon: true });
-    // Knocked off the other team by a check, which is winning it.
-    expect(untilOutcome(steal, check, (next) => next.puck.carrierId === null).puck.lostBy).toBe('away');
+  it('covers a puck you have just won, because winning a check leaves you your action', () => {
+    const stolen = untilOutcome({ carrier: 'away-c', at: nextToEachOther, points: 12 }, { type: 'check', skaterId: 'home-c' }, (next) => next.puck.carrierId === 'home-c');
+    expect(isProtecting(endTurn(stolen), 'home-c')).toBe(true);
   });
 
-  it('does not come from a pass between teammates or a faceoff', () => {
-    const passed = untilOutcome({ carrier: 'home-c', justWon: true }, { type: 'pass', targetId: 'home-lw' }, (next) => next.lastContest!.success);
-    expect(passed.puck).toMatchObject({ carrierId: 'home-lw', justWon: false });
-    expect(reduceGameState(createInitialState('draw'), { type: 'drop-puck' }).puck.justWon).toBe(false);
-  });
-
-  it('lasts through the other team\'s next turn, and no longer', () => {
-    const won = untilOutcome(steal, check, (next) => next.puck.carrierId === 'home-c');
-    const theirTurn = reduceGameState(won, { type: 'end-turn' });
-    expect(theirTurn.puck.justWon).toBe(true);
-    const ourTurn = reduceGameState(reduceGameState(theirTurn, { type: 'roll' }), { type: 'end-turn' });
+  it('wears off when your next turn starts', () => {
+    const ourTurn = endTurn(roll(endTurn(board({ carrier: 'home-c' }))));
     expect(ourTurn.turn).toBe('home');
-    expect(ourTurn.puck.justWon).toBe(false);
-  });
-});
-
-describe('bracing', () => {
-  it('lasts through the opponent turn and wears off when your next turn starts', () => {
-    const ready = board({ carrier: 'home-c' });
-    expect(canBrace(ready)).toBe(true);
-    let state = reduceGameState(ready, { type: 'brace' });
-    expect(find(state, 'home-c').braced).toBe(true);
-    expect(state.actionUsed).toBe(true);
-    state = reduceGameState(state, { type: 'end-turn' });
-    expect(find(state, 'home-c').braced).toBe(true);
-    state = reduceGameState(reduceGameState(state, { type: 'roll' }), { type: 'end-turn' });
-    expect(find(state, 'home-c').braced).toBe(false);
+    expect(isProtecting(ourTurn, 'home-c')).toBe(false);
   });
 
   it('stops as soon as they lose the puck', () => {
-    const braced = reduceGameState(board({ carrier: 'home-c', at: { 'home-c': { col: 19, row: 8 }, 'away-c': { col: 20, row: 8 } } }), { type: 'brace' });
-    const theirTurn = { ...reduceGameState(reduceGameState(braced, { type: 'end-turn' }), { type: 'roll' }), points: 20 };
+    const theirTurn = { ...roll(endTurn(board({ carrier: 'home-c', at: nextToEachOther }))), points: 20 };
     const taken = Array.from({ length: 100 }, (_, rngState) => reduceGameState({ ...theirTurn, rngState }, { type: 'check', skaterId: 'away-c' })).find(
       (state) => state.puck.carrierId === 'away-c',
     )!;
-    expect(find(theirTurn, 'home-c').braced).toBe(true);
-    expect(find(taken, 'home-c').braced).toBe(false);
-  });
-
-  it('is not on offer to someone who just won the puck, and is that hard to check already', () => {
-    expect(canBrace(board({ carrier: 'home-c', justWon: true }))).toBe(false);
-  });
-
-  it('needs the puck', () => {
-    expect(canBrace(board({ carrier: 'away-c' }))).toBe(false);
-    expect(canBrace(board({ carrier: null }))).toBe(false);
+    expect(isProtecting(theirTurn, 'home-c')).toBe(true);
+    expect(isProtecting(taken, 'home-c')).toBe(false);
   });
 });
 
@@ -710,10 +658,9 @@ describe('passing plays', () => {
   const inZone: Setup = { ...breakout, at: { ...breakout.at, 'home-ld': { col: 27, row: 5 }, 'home-c': { col: 30, row: 11 }, 'home-lw': { col: 33, row: 7 } } };
   const finish: GameAction = { type: 'one-timer', targetId: 'home-lw' };
 
-  it('can finish with a one-timer, but not an ordinary shot or a brace', () => {
+  it('can finish with a one-timer, but not an ordinary shot', () => {
     const state = untilOutcome(inZone, toCenter, connected);
     expect(shotContest(state)).toBeNull();
-    expect(canBrace(state)).toBe(false);
     expect(oneTimerContests(state, 'home-lw')).not.toBeNull();
     const goal = until(state, finish, (next) => next.score.home === 1);
     expect(goal).toMatchObject({ phase: 'faceoff', passingOpen: false });
@@ -734,8 +681,7 @@ describe('passing plays', () => {
   });
 
   it('cannot start once the action went on something else', () => {
-    const braced = reduceGameState(board(breakout), { type: 'brace' });
-    expect(passContest(braced, 'home-c')).toBeNull();
+    expect(passContest(board({ ...breakout, actionUsed: true }), 'home-c')).toBeNull();
   });
 });
 
@@ -828,7 +774,7 @@ describe('rebounds', () => {
   const scoop = (state: GameState): GameState => ({
     ...state,
     skaters: state.skaters.map((skater) => (skater.id === 'home-lw' ? { ...skater, position: { col: 34, row: 6 } } : skater)),
-    puck: { carrierId: 'home-lw', position: { col: 34, row: 6 }, turnsHeld: 0, justWon: true, lostBy: null },
+    puck: { carrierId: 'home-lw', position: { col: 34, row: 6 }, turnsHeld: 0 },
   });
   const rebound = () => scoop(untilOutcome(setup, { type: 'shoot' }, isRebound));
 
@@ -836,17 +782,16 @@ describe('rebounds', () => {
     const state = rebound();
     expect(state.actionUsed).toBe(true);
     const contest = shotContest(state)!;
-    expect(contest.attack.modifiers).toContainEqual({ label: 'Rebound', value: expect.any(Number) });
+    expect(contest.attack.modifiers).toContainEqual({ label: 'Quick shot', value: expect.any(Number) });
     const shot = reduceGameState(state, { type: 'shoot' });
     expect(shot.lastContest!.kind).toBe('shot');
     expect(shot).not.toBe(state);
   });
 
-  it('allow only the tap-in: no pass, one-timer or brace', () => {
+  it('allow only the tap-in: no pass or one-timer', () => {
     const state = rebound();
     expect(passContest(state, 'home-c')).toBeNull();
     expect(oneTimerContests(state, 'home-c')).toBeNull();
-    expect(canBrace(state)).toBe(false);
   });
 
   it('give one tap-in a turn, however many times the goalie kicks it out', () => {
@@ -1129,17 +1074,29 @@ describe('freezing the puck', () => {
     expect(stolen.puck).toMatchObject({ carrierId: 'home-c', turnsHeld: 0 });
   });
 
-  it('stays cold on a little pass to someone standing next to you, so two players cannot stall', () => {
-    const near: Setup = { carrier: 'home-g', turnsHeld: 1, at: { 'home-ld': { col: 4, row: 7 } } };
+  it('stays cold on any pass inside your own end, so nobody can stall there', () => {
     const pass = (setup: Setup, targetId: string) => untilOutcome(setup, { type: 'pass', targetId }, (next) => next.lastContest!.success);
-    const toDefense = pass(near, 'home-ld');
-    expect(toDefense.puck).toMatchObject({ carrierId: 'home-ld', turnsHeld: 1 });
-    expect(passTurn(toDefense).phase).toBe('roll');
+    // However far apart the two of them are.
+    for (const col of [4, 5, 8, 14]) {
+      const at = { 'home-ld': { col, row: 7 } };
+      const toDefense = pass({ carrier: 'home-g', turnsHeld: 1, at }, 'home-ld');
+      expect(toDefense.puck).toMatchObject({ carrierId: 'home-ld', turnsHeld: 1 });
+      expect(passTurn(toDefense).phase).toBe('roll');
 
-    const back = pass({ ...near, carrier: 'home-ld', turnsHeld: 2 }, 'home-g');
-    expect(back.puck).toMatchObject({ carrierId: 'home-g', turnsHeld: 2 });
-    expect(turnsUntilFrozen(back)).toBe(1);
-    expect(passTurn(back).phase).toBe('faceoff');
+      const back = pass({ carrier: 'home-ld', turnsHeld: 1, at }, 'home-g');
+      expect(turnsUntilFrozen(back)).toBe(1);
+      expect(passTurn(back).phase).toBe('faceoff');
+    }
+  });
+
+  it('warms up once a pass gets out of your end, however short', () => {
+    const at = { 'home-ld': { col: 14, row: 4 }, 'home-lw': { col: 15, row: 4 } };
+    const out = untilOutcome({ carrier: 'home-ld', turnsHeld: 2, at }, { type: 'pass', targetId: 'home-lw' }, (next) => next.lastContest!.success);
+    expect(out.puck).toMatchObject({ carrierId: 'home-lw', turnsHeld: 0 });
+    // Their end is not yours.
+    const deep = { 'home-c': { col: 33, row: 6 }, 'home-lw': { col: 34, row: 7 } };
+    const inTheirEnd = untilOutcome({ carrier: 'home-c', turnsHeld: 2, at: deep }, { type: 'pass', targetId: 'home-lw' }, (next) => next.lastContest!.success);
+    expect(inTheirEnd.puck.turnsHeld).toBe(0);
   });
 
   it('gives a one-timer receiver a fresh puck, so only the pass is cold', () => {
@@ -1233,7 +1190,6 @@ describe('whole games', () => {
         else if (choice === 1) state = reduceGameState(state, { type: 'check', skaterId: skater.id });
         else if (choice === 2) state = reduceGameState(state, { type: 'pass', targetId: skater.id });
         else if (choice === 3) state = reduceGameState(state, { type: 'one-timer', targetId: skater.id });
-        else if (choice === 4) state = reduceGameState(state, { type: 'brace' });
         else if (choice === 5) state = reduceGameState(state, { type: 'end-turn' });
         else if (steps.length > 0) state = reduceGameState(state, { type: 'step', skaterId: skater.id, direction: steps[pick(steps.length)] });
         if (state === before && state.points === 0) state = reduceGameState(state, { type: 'end-turn' });

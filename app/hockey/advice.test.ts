@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { actionHint, checkAftermath, missingActions, skaterNote } from './advice';
+import { actionHint, checkAftermath, endTurnNote, missingActions, skaterNote } from './advice';
 import { board } from './testBoard';
 import { GameState } from './types';
 
@@ -65,15 +65,20 @@ describe('missingActions', () => {
     expect(missingActions(passed).join()).toMatch(/Shoot.*one-timer/);
   });
 
-  it('says why someone who just won the puck cannot also protect it', () => {
-    expect(missingActions(board({ carrier: 'home-c', justWon: true })).join()).toMatch(/Protect puck/);
-    expect(missingActions(board({ carrier: 'home-c' })).join()).not.toMatch(/Protect puck/);
-  });
-
   it('has nothing to say without the puck, or once the turn is spent', () => {
     expect(missingActions(board({ carrier: 'away-c' }))).toEqual([]);
     expect(missingActions(board({ carrier: 'home-c', points: 0 }))).toEqual([]);
     expect(missingActions(board({ carrier: 'home-c', actionUsed: true }))).toEqual([]);
+  });
+});
+
+describe('endTurnNote', () => {
+  it('says what ending the turn does with the puck', () => {
+    expect(endTurnNote(board({ carrier: 'home-c' }))).toMatch(/C protects, \+5/);
+    expect(endTurnNote(board({ carrier: 'home-g', turnsHeld: 1 }))).toMatch(/faceoff/i);
+    expect(endTurnNote(board({ carrier: 'home-c', actionUsed: true }))).toBeNull();
+    expect(endTurnNote(board({ carrier: 'away-c' }))).toBeNull();
+    expect(endTurnNote(board({ carrier: null }))).toBeNull();
   });
 });
 
@@ -95,6 +100,10 @@ describe('skaterNote', () => {
   it('explains cold hands to the player who has them', () => {
     const state = board({ carrier: 'home-c', turnsHeld: 2 });
     expect(skaterNote(state, find(state, 'home-c'), [])).toMatch(/Cold hands −2/);
+    // Passing only helps once it leaves their own end, so say so in there.
+    const inOwnEnd = board({ carrier: 'home-c', turnsHeld: 2, at: { 'home-c': { col: 8, row: 5 } } });
+    expect(skaterNote(inOwnEnd, find(inOwnEnd, 'home-c'), [])).toMatch(/out of your end/);
+    expect(skaterNote(state, find(state, 'home-c'), [])).not.toMatch(/out of your end/);
     expect(skaterNote(state, find(state, 'home-lw'), [])).not.toMatch(/Cold hands/);
   });
 

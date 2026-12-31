@@ -1,11 +1,9 @@
 import { useRef } from 'react';
 import type { ReactNode } from 'react';
-import { actionHint, missingActions, percent, skaterNote } from './advice';
+import { actionHint, endTurnNote, missingActions, percent, skaterNote } from './advice';
 import { contestChance } from './dice';
 import {
-  BRACE_BONUS,
   TEAM_NAMES,
-  canBrace,
   carrierOf,
   isOffside,
   legsBonus,
@@ -51,7 +49,7 @@ function Reasons({ contest: { attack, defend }, visibility = REASON_VISIBILITY }
   ));
 }
 
-function ActionButton({ label, note, color, onClick }: { label: string; note?: ReactNode; color: string; onClick: () => void }) {
+function ActionButton({ label, note, color, onClick }: { label: ReactNode; note?: ReactNode; color: string; onClick: () => void }) {
   return (
     <button type="button" onClick={onClick} className={`${BUTTON} ${color} min-h-12 leading-tight [@media(max-height:40rem)]:py-1`}>
       {label}
@@ -91,6 +89,7 @@ export default function ActionPanel({ state, selected, willBeOffside, menu, pass
   const isTapIn = shot !== null && state.actionUsed;
   const hint = actionHint(state, selected);
   const missing = missingActions(state);
+  const endNote = endTurnNote(state);
   const best = (options: { chance: number }[]) => `Best ${percent(Math.max(...options.map(({ chance }) => chance)))}`;
 
   return (
@@ -159,10 +158,10 @@ export default function ActionPanel({ state, selected, willBeOffside, menu, pass
               />
             ))}
             {passes.length > 0 && <ActionButton label="Pass…" note={best(passes)} color="bg-sky-700" onClick={() => onMenu('pass')} />}
-            {canBrace(state) && <ActionButton label="Protect puck" note={`Costs 1. +${BRACE_BONUS} if checked`} color="bg-slate-600" onClick={() => onAction({ type: 'brace' })} />}
             {hint && <p className="col-span-2 text-sm text-gray-600 dark:text-gray-400">{hint}</p>}
+            {/* Short screens only have room for one or the other, and the hint is the newer news. */}
             {missing.length > 0 && (
-              <div className="col-span-2 text-xs text-gray-600 dark:text-gray-400">
+              <div className={`col-span-2 text-xs text-gray-600 dark:text-gray-400 ${hint ? '[@media(max-height:40rem)]:hidden' : ''}`}>
                 {missing.map((reason) => (
                   <p key={reason}>{reason}</p>
                 ))}
@@ -214,7 +213,16 @@ export default function ActionPanel({ state, selected, willBeOffside, menu, pass
       {menu === 'main' ? (
         <div className="flex shrink-0 gap-2">
           {state.undo && <ActionButton label="Undo" color="bg-slate-600" onClick={() => onAction({ type: 'undo' })} />}
-          <ActionButton label="End turn" color="bg-emerald-700 flex-1" onClick={() => onAction({ type: 'end-turn' })} />
+          {/* On one line, because small screens have no room for a taller button here. */}
+          <ActionButton
+            label={
+              <>
+                End turn{endNote && <span className="text-xs font-normal"> · {endNote}</span>}
+              </>
+            }
+            color="bg-emerald-700 flex-1"
+            onClick={() => onAction({ type: 'end-turn' })}
+          />
         </div>
       ) : (
         <ActionButton label="Back" color="bg-slate-600 shrink-0" onClick={() => onMenu('main')} />
