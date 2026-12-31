@@ -125,6 +125,66 @@ describe('tap to play and hints', () => {
   });
 });
 
+describe('hints for runs split across columns', () => {
+  // Rob's 2026-12-31 daily (1 suit) at move 128: the game said "No useful moves
+  // left", but 7-to-A could move off the 8 in column 1 onto the K-to-8 in
+  // column 3 and finish a run. Only whole runs were being tried.
+  const spades = (...ranks: number[]) => ranks.map((r) => c(r, 'S'));
+  function dec31(): GameState {
+    const empty: Card[] = [];
+    return {
+      stock: [],
+      tableau: [
+        spades(7, 6, 5, 4, 1, 8, 7, 6, 5, 4, 3, 2, 1),
+        spades(3, 2),
+        spades(10, 9, 13, 12, 11, 10, 9, 8),
+        empty, empty, empty, empty,
+        spades(13, 12, 11),
+        empty, empty,
+      ],
+      completed: ['S', 'S', 'S', 'S', 'S', 'S'],
+      suits: 1,
+      moves: 128,
+      score: 972,
+    };
+  }
+
+  it('finds the move that finishes a run from the middle of a column', () => {
+    const s = dec31();
+    expect(hint(s)).toEqual({ src: { index: 0, cardIndex: 6 }, dst: 2 });
+    const after = moveCards(s, { index: 0, cardIndex: 6 }, 2)!;
+    expect(after.completed).toHaveLength(7);
+    expect(after.tableau[2].map((x) => x.rank)).toEqual([10, 9]);
+  });
+
+  it('tapping that 7 makes the same move', () => {
+    expect(smartMove(dec31(), { index: 0, cardIndex: 6 })!.completed).toHaveLength(7);
+  });
+
+  it('doesn\'t hint swapping a run between two equal places', () => {
+    const s = board([[c(8, 'S'), c(7, 'S')], [c(8, 'S')]], {
+      tableau: [[c(8, 'S'), c(7, 'S')], [c(8, 'S')], ...Array.from({ length: 8 }, () => [c(13, 'C')])],
+    });
+    expect(hint(s)).toBeNull();
+  });
+
+  it('hints an empty column only when it uncovers something', () => {
+    const fill = () => Array.from({ length: 8 }, () => [c(13, 'C')]);
+    const hidden = board([], { tableau: [[c(2, 'D', false), c(7, 'S')], [], ...fill()] });
+    expect(hint(hidden)).toEqual({ src: { index: 0, cardIndex: 1 }, dst: 1 });
+    const alone = board([], { tableau: [[c(7, 'S')], [], ...fill()] });
+    expect(hint(alone)).toBeNull();
+  });
+
+  it('still reports a board that really is stuck', () => {
+    const s = board([], {
+      tableau: [[c(9, 'H'), c(4, 'S')], [c(6, 'D')], [c(2, 'C')], ...Array.from({ length: 7 }, () => [c(13, 'C')])],
+    });
+    expect(hint(s)).toBeNull();
+    expect(dealBlocker(s)).toBe('No deals left');
+  });
+});
+
 describe('winning and sharing', () => {
   it.each([1, 2, 4] as SuitCount[])('wins the %i-suit test board in one move', (suits: SuitCount) => {
     const s = nearlyWonGame(suits);
