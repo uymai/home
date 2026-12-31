@@ -163,30 +163,58 @@ export function smartMove(state: GameState, src: Source): GameState | null {
   return dst === null ? null : moveCards(state, src, dst);
 }
 
+/** How many cards sit in a one-suit run ending at `i` (counting down toward the column's base). */
+function suitedRunTo(pile: Card[], i: number): number {
+  if (i < 0 || !pile[i]?.faceUp) return 0;
+  let n = 1;
+  while (i - n >= 0 && follows(pile[i - n], pile[i - n + 1])) n++;
+  return n;
+}
+
 /**
- * A move worth showing as a hint: the top run of some column onto a same-suit
- * card, else onto any card when that uncovers a face-down card or an empty
- * column. Null when only deals (or pointless shuffles) are left.
+ * A move worth showing as a hint, best first:
+ *
+ * 1. Any part of a column's top run onto a same-suit card one higher, when it
+ *    joins a longer one-suit run than the one it leaves (so it builds toward
+ *    King-to-Ace instead of swapping between equal places).
+ * 2. A whole top run onto any card one higher, when that uncovers a face-down
+ *    card, empties the column, or frees a card that isn't sitting on its match.
+ * 3. A whole top run into an empty column, when that uncovers something.
+ *
+ * Null when only deals (or pointless shuffles) are left. The "No useful moves"
+ * message and the Hint button both use this.
  */
 export function hint(state: GameState): { src: Source; dst: number } | null {
-  let fallback: { src: Source; dst: number } | null = null;
+  let best: { src: Source; dst: number; gain: number } | null = null;
+  let offSuit: { src: Source; dst: number } | null = null;
+  let toEmpty: { src: Source; dst: number } | null = null;
+
   for (let index = 0; index < COLUMNS; index++) {
     const pile = state.tableau[index];
     const start = runStart(pile);
     if (start === -1) continue;
-    const src = { index, cardIndex: start };
-    const card = pile[start];
-    const below = pile[start - 1];
-    for (let dst = 0; dst < COLUMNS; dst++) {
-      const target = state.tableau[dst];
-      if (dst === index || target.length === 0 || !canPlace(card, target)) continue;
-      if (topOf(target)!.suit === card.suit && !(below && follows(below, card))) return { src, dst };
-      // Only worth it if it frees something: a hidden card or an empty column.
-      const frees = !below || !below.faceUp || below.rank !== card.rank + 1;
-      if (!fallback && frees) fallback = { src, dst };
+    for (let cardIndex = start; cardIndex < pile.length; cardIndex++) {
+      const src = { index, cardIndex };
+      const card = pile[cardIndex];
+      const below = pile[cardIndex - 1];
+      const leaving = below && follows(below, card) ? suitedRunTo(pile, cardIndex - 1) : 0;
+      const uncovers = !below || !below.faceUp || below.rank !== card.rank + 1;
+      for (let dst = 0; dst < COLUMNS; dst++) {
+        const target = state.tableau[dst];
+        if (dst === index || !canPlace(card, target)) continue;
+        const top = topOf(target);
+        if (top && top.suit === card.suit) {
+          const gain = suitedRunTo(target, target.length - 1) - leaving;
+          if (gain > 0 && (!best || gain > best.gain)) best = { src, dst, gain };
+        } else if (cardIndex === start && uncovers) {
+          if (top && !offSuit) offSuit = { src, dst };
+          else if (!top && cardIndex > 0 && !toEmpty) toEmpty = { src, dst };
+        }
+      }
     }
   }
-  return fallback;
+  if (best) return { src: best.src, dst: best.dst };
+  return offSuit ?? toEmpty;
 }
 
 export function isWon(state: GameState): boolean {
