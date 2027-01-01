@@ -62,6 +62,19 @@ describe('deck and deal', () => {
     expect(deal(gap)).toBeNull();
     expect(dealBlocker({ ...g, stock: [] })).toBe('No deals left');
   });
+
+  it('deals over empty columns when too few cards are left to fill them', () => {
+    const stock = newGame(1, mulberry32(3)).stock;
+    const withCards = (count: number) =>
+      board([], { stock, suits: 1, tableau: Array.from({ length: 10 }, (_, i) => (i === 0 ? run('S', count, 1) : [])) });
+    // Four runs cleared before the first deal: 54 - 52 = 2 cards on the table.
+    const dealt = deal({ ...withCards(2), completed: ['S', 'S', 'S', 'S'] })!;
+    expect(dealt.tableau.map((p) => p.length)).toEqual([3, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+    expect(dealt.stock).toHaveLength(40);
+    expect(dealBlocker(withCards(9))).toBeNull();
+    // Ten cards can fill ten columns, so the usual rule holds.
+    expect(dealBlocker(withCards(10))).toMatch(/Fill every column/);
+  });
 });
 
 describe('moves', () => {
