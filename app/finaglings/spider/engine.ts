@@ -123,10 +123,17 @@ export function moveCards(state: GameState, src: Source, dst: number): GameState
   return clearRuns({ ...state, tableau, moves: state.moves + 1, score: state.score - 1 });
 }
 
-/** Why a deal isn't allowed right now, or null when it is. */
+/**
+ * Why a deal isn't allowed right now, or null when it is.
+ *
+ * Empty columns block a deal only while there are enough cards on the table to
+ * fill them. Clearing runs early can leave fewer than ten, and insisting then
+ * would leave the game stuck with cards still in the stock.
+ */
 export function dealBlocker(state: GameState): string | null {
   if (state.stock.length === 0) return 'No deals left';
-  if (state.tableau.some((p) => p.length === 0)) return 'Fill every column before dealing';
+  const onTable = state.tableau.reduce((sum, p) => sum + p.length, 0);
+  if (onTable >= COLUMNS && state.tableau.some((p) => p.length === 0)) return 'Fill every column before dealing';
   return null;
 }
 
